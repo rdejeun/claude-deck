@@ -231,6 +231,10 @@ public sealed class DeckApi
                 _deck.ShowTestPattern(TimeSpan.FromSeconds(8));
                 return HttpResponse.Empty();
 
+            case "/startup-animation":
+                _deck.PlayStartupAnimation();
+                return HttpResponse.Empty();
+
             case "/refresh":
                 _usage?.RefreshNow();
                 return HttpResponse.Empty();
@@ -306,6 +310,7 @@ public sealed class DeckApi
                 if (string.IsNullOrEmpty(url)) c.Display.LogoUrl = null;
                 else if (BrowserLauncher.IsWebUrl(url)) c.Display.LogoUrl = url;
             }
+            if (B("startupAnimation") is { } sa) c.Display.StartupAnimation = sa;
             if (B("logoUrlNewWindow") is { } nw) c.Display.LogoUrlNewWindow = nw;
             if (b.ContainsKey("logoImagePath"))
                 c.Display.LogoImagePath = string.IsNullOrWhiteSpace(Str(b, "logoImagePath")) ? null : Str(b, "logoImagePath")!.Trim().Trim('"');
@@ -373,6 +378,7 @@ public sealed class DeckApi
                 ["bottomRightKey"] = cfg.Display.BottomRightKey,
                 ["logoImagePath"] = cfg.Display.LogoImagePath,
                 ["logoUrl"] = cfg.Display.LogoUrl,
+                ["startupAnimation"] = cfg.Display.StartupAnimation,
                 ["workingAnimation"] = cfg.Display.WorkingAnimation,
                 ["workingAnimationPath"] = cfg.Display.WorkingAnimationPath,
                 ["logoUrlNewWindow"] = cfg.Display.LogoUrlNewWindow,

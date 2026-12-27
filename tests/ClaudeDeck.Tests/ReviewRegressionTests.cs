@@ -417,7 +417,13 @@ public class ReviewTileTests
         var v = _b.Session(After("PreToolUse", null) with { ContextUsedPercent = used }, Now, 0);
         var gauge = _b.SessionWindow(new RateWindow(used, Now.AddHours(1), Now, "oauth"), null, Now);
         Assert.Equal(shown, v.Percent);
-        Assert.Equal(used >= 90 ? gauge.BarColor : v.Foreground, v.PercentColor);
+        if (used >= 90) Assert.Equal(gauge.BarColor, v.PercentColor);
+        else
+        {
+            // Plus proche du fond que le chrono : le temps passe avant le contexte.
+            int Contrast(Rgb c) => Math.Abs(c.R - v.Background.R) + Math.Abs(c.G - v.Background.G) + Math.Abs(c.B - v.Background.B);
+            Assert.InRange(Contrast(v.PercentColor), Contrast(v.Muted) * 0.5, Contrast(v.Muted) * 0.7);
+        }
     }
 
     [Theory]

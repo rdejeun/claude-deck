@@ -203,6 +203,37 @@ public class LogoKeyTests
         public ISecretStore Secrets { get; } = new FileSecretStore(Path.GetTempPath(), null, null);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Startup_animation_plays_then_gives_way_to_the_live_display(bool press)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"cd-intro-{Guid.NewGuid():N}");
+        try
+        {
+            var time = new FakeTime();
+            using var deck = new ClaudeDeck.Core.Engine.DeckController(new ClaudeDeck.Core.Engine.SessionTracker(time),
+                new PlanUsageStore(), null, new ClaudeDeck.Core.Config.ConfigStore(dir), null, new RecordingPlatform(), time);
+            ulong[] Shown() => Enumerable.Range(0, 6).Select(k => deck.GetImage(k).Hash).ToArray();
+            deck.Tick();
+            var live = Shown();
+
+            deck.PlayStartupAnimation();
+            time.Advance(TimeSpan.FromMilliseconds(1200));
+            deck.Tick();
+            Assert.All(Shown().Zip(live), p => Assert.NotEqual(p.Second, p.First));
+
+            if (press) deck.Press(0); // passe l'animation
+            else time.Advance(TimeSpan.FromMilliseconds(StartupAnimation.DurationMs - 1200));
+            deck.Tick();
+            Assert.Equal(live, Shown());
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     [Fact]
     public void Logo_key_opens_claude_even_when_dimmed()
     {
@@ -233,6 +264,25 @@ public class LogoKeyTests
 
 public class AnimationTests
 {
+    [Fact]
+    public void Startup_animation_is_short_involves_every_key_and_ends_on_the_live_display()
+    {
+        Assert.True(StartupAnimation.DurationMs <= 2000);
+        using var intro = new StartupAnimation();
+        var live = Enumerable.Range(0, 6).Select(k => KeyImage.Solid(80, (byte)(k * 20), 90, 30)).ToArray();
+        var seen = Enumerable.Range(0, 6).Select(_ => new HashSet<ulong>()).ToArray();
+        for (var t = 0; t < StartupAnimation.HandoverMs; t += 100)
+        {
+            var frame = intro.Render(t);
+            for (var k = 0; k < 6; k++) seen[k].Add(frame[k].Hash);
+        }
+        Assert.All(seen, s => Assert.True(s.Count >= 4));
+        Assert.Equal(live.Select(i => i.Hash), intro.Render(StartupAnimation.DurationMs, live).Select(i => i.Hash));
+        // Même instant, même image : rien d'aléatoire d'un lancement à l'autre.
+        using var again = new StartupAnimation();
+        Assert.Equal(intro.Render(1200).Select(i => i.Hash), again.Render(1200).Select(i => i.Hash));
+    }
+
     private static readonly DateTimeOffset Now = new(2026, 11, 8, 10, 0, 0, TimeSpan.Zero);
 
     [Fact]

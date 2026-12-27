@@ -45,6 +45,9 @@ public sealed class DeckController : IDisposable
     private DeviceWriter? _writer;
     private DateTimeOffset _lastActivity;
     private DateTimeOffset _testPatternUntil = DateTimeOffset.MinValue;
+    private StartupAnimation? _intro;
+    private DateTimeOffset _introStart;
+    private bool _introPending = true;
     private bool _locked;
     private int _appliedBrightness = -1;
 
@@ -90,7 +93,86 @@ public sealed class DeckController : IDisposable
     {
         var fps = Math.Clamp(_config.Current.Display.AnimationFps, 1, 30);
         _tick = new Timer(_ => Tick(), null, 0, 1000 / fps);
+        if (_devices is null) PlayStartupOnce(); // sinon : à la première connexion du Stream Deck
         _sweep = new Timer(_ => Sweep(), null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5));
+    }
+
+    private bool PlayStartupOnce()
+    {
+        if (!_introPending) return false;
+        _introPending = false;
+        if (!_config.Current.Display.StartupAnimation) return false;
+        PlayStartupAnimation();
+        return true;
+    }
+
+    /// <summary>Joue l'animation de démarrage sur les six touches, puis revient à l'affichage normal.</summary>
+    public void PlayStartupAnimation()
+    {
+        lock (_gate)
+        {
+            _introStart = _lastActivity = _time.GetUtcNow();
+            _intro ??= new StartupAnimation();
+        }
+        _tick?.Change(0, 1000 / StartupFps);
+    }
+
+    private const int StartupFps = 20;
+
+    private bool IntroRunning
+    {
+        get { lock (_gate) return _intro is not null; }
+    }
+
+    private void EndIntro()
+    {
+        lock (_gate)
+        {
+            if (_intro is null) return;
+            _intro = null; // tracés libérés par le ramasse-miettes : un rendu peut encore être en cours
+            Array.Clear(_lastViews); // tout redessiner au prochain passage
+        }
+        _tick?.Change(0, 1000 / Math.Clamp(_config.Current.Display.AnimationFps, 1, 30));
+    }
+
+    /// <summary>Une image de l'animation de démarrage. Faux si elle est terminée (ou absente).</summary>
+    private bool TickIntro(DateTimeOffset now, DeckConfig cfg)
+    {
+        StartupAnimation? intro;
+        double ms;
+        lock (_gate)
+        {
+            intro = _intro;
+            ms = (now - _introStart).TotalMilliseconds;
+        }
+        if (intro is null) return false;
+        if (ms is < 0 or >= StartupAnimation.DurationMs)
+        {
+            EndIntro();
+            return false;
+        }
+        try
+        {
+            var live = ms < StartupAnimation.HandoverMs ? null : BuildViews(now, cfg).Select(_renderer.Render).ToArray();
+            var frame = intro.Render(ms, live);
+            for (var k = 0; k < KeyCount; k++)
+            {
+                lock (_gate)
+                {
+                    if (frame[k].Hash == _images[k].Hash) continue;
+                    _images[k] = frame[k];
+                }
+                _writer?.Submit(k, frame[k]);
+            }
+            Version++;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Animation de démarrage", ex);
+            EndIntro();
+            return false;
+        }
     }
 
     /// <summary>Affiche la mire de test pendant quelques secondes (vérification de l'orientation).</summary>
@@ -119,6 +201,12 @@ public sealed class DeckController : IDisposable
         if (key == KeyBottomRight && display.BottomRightKey == BottomRightKeys.Logo)
         {
             LaunchLogoUrl(display);
+            return;
+        }
+
+        if (IntroRunning)
+        {
+            EndIntro(); // Un appui passe l'animation, sans agir sur une session pas encore visible.
             return;
         }
 
@@ -229,7 +317,7 @@ public sealed class DeckController : IDisposable
         });
     }
 
-    private void Tick()
+    internal void Tick()
     {
         if (Interlocked.Exchange(ref _ticking, 1) == 1) return;
         try
@@ -239,6 +327,12 @@ public sealed class DeckController : IDisposable
             _builder.StaleAfter = TimeSpan.FromMinutes(Math.Max(1, cfg.PlanUsage.StaleAfterMinutes));
             _builder.WorkingAnimation = _animations.Get(cfg.Display);
             _builder.WorkingDots = cfg.Display.WorkingAnimation == WorkingAnimations.Dots;
+
+            if (TickIntro(now, cfg))
+            {
+                ApplyBrightness(now, cfg);
+                return;
+            }
 
             var views = BuildViews(now, cfg);
             var changed = false;
@@ -344,6 +438,12 @@ public sealed class DeckController : IDisposable
         var writer = new DeviceWriter(device);
         Interlocked.Exchange(ref _writer, writer)?.Dispose();
         _appliedBrightness = -1;
+        if (PlayStartupOnce())
+        {
+            // Écran noir en attendant la première image.
+            var blank = KeyImage.Solid(_renderer.Size, 0, 0, 0);
+            lock (_gate) Array.Fill(_images, blank);
+        }
         lock (_gate)
         {
             for (var k = 0; k < KeyCount; k++) writer.Submit(k, _images[k]);

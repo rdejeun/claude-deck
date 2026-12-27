@@ -169,8 +169,8 @@ public sealed class KeyViewBuilder
                 view = view with
                 {
                     Percent = percent,
-                    // Mêmes seuils d'alerte que les jauges.
-                    PercentColor = percent >= 90 ? GaugeColor(percent) : view.Foreground,
+                    // Estompé par rapport au temps, plus important ; mêmes seuils d'alerte que les jauges.
+                    PercentColor = percent >= 90 ? GaugeColor(percent) : Mix(view.Background, view.Muted, 0.6),
                     // « il y a 3 min » ne tiendrait pas à côté.
                     Sub = s.State is SessionState.Done or SessionState.Error ? ShortAgo(now - s.StateSince) : view.Sub,
                 };
@@ -191,6 +191,12 @@ public sealed class KeyViewBuilder
 
     /// <summary>Bleu jusqu'à 90 %, orange jusqu'à 95 %, rouge au-delà.</summary>
     private static Rgb GaugeColor(double percent) => percent >= 95 ? C.Red : percent >= 90 ? C.Orange : C.Blue;
+
+    private static Rgb Mix(Rgb a, Rgb b, double f)
+    {
+        byte Lerp(byte x, byte y) => (byte)Math.Round(x + (y - x) * f);
+        return new Rgb(Lerp(a.R, b.R), Lerp(a.G, b.G), Lerp(a.B, b.B));
+    }
 
     /// <summary>Nom d'outil court et lisible.</summary>
     public static string ToolLabel(string tool)

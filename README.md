@@ -33,7 +33,13 @@ conversations partagent le même dossier, c'est leur **titre** (lu avec `claude 
 | Limite atteinte | ambre, cadran, heure de retour si une limite du forfait est épuisée | `StopFailure` (`rate_limit`) |
 | Erreur | rouge, croix, cause en un mot (« Serveur », « Connexion », « Paiement »…) | `StopFailure` |
 
-**Contexte consommé** : pourcentage écrit à droite de la ligne du bas (« 04:12  58 % »), orange à 90 %, rouge à 95 %.
+**Au démarrage** : une animation de moins de 2 s traverse les six touches (signal de monitoring qui devient horizon, réseau
+de nervures, aube, écailles), puis chaque touche fond vers son affichage normal. Un appui la passe ; elle se désactive et se
+rejoue depuis les réglages.
+
+![Animation de démarrage](docs/images/demarrage.gif)
+
+**Contexte consommé** : pourcentage écrit à droite de la ligne du bas (« 04:12  58 % »), estompé, orange à 90 %, rouge à 95 %.
 Absent sur Autoriser, Question et Limite, où cette ligne est déjà prise, et tant que le contexte n'est pas connu (avant
 la première réponse).
 

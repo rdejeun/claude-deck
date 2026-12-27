@@ -145,12 +145,14 @@
         <select id="rotation"><option>0</option><option>90</option><option>180</option><option>270</option></select></label>
       <label class="check"><input id="flipHorizontal" type="checkbox"> Miroir horizontal</label>
       <label class="check"><input id="flipVertical" type="checkbox"> Miroir vertical</label>
+      <label class="check"><input id="startupAnimation" type="checkbox"> Animation au démarrage (moins de 2 s)</label>
       <label class="check"><input id="offWhenLocked" type="checkbox"> Éteindre quand Windows est verrouillé</label>
       <label class="check"><input id="oauthFallback" type="checkbox"> Source OAuth non documentée (jauges sans CLI, crédits d'utilisation, réinitialisations immédiates)</label>
     </div>
     <div class="row" style="margin-top:16px">
       <button class="btn primary" id="saveSettings">Enregistrer</button>
       <button class="btn" id="testPattern">Mire de test</button>
+      <button class="btn" id="playStartup">Revoir l'animation de démarrage</button>
       <button class="btn" id="refresh">Rafraîchir les jauges</button>
       <button class="btn" id="install">Installer l'intégration Claude Code</button>
       <button class="btn" id="uninstall">Désinstaller l'intégration</button>
@@ -241,7 +243,7 @@ function render(s) {
     $("workingAnimationPath").value = st.workingAnimationPath || "";
     $("logoUrlNewWindow").checked = !!st.logoUrlNewWindow;
     $("rotation").value = String(st.rotation);
-    for (const k of ["flipHorizontal", "flipVertical", "offWhenLocked", "oauthFallback"]) $(k).checked = !!st[k];
+    for (const k of ["flipHorizontal", "flipVertical", "offWhenLocked", "oauthFallback", "startupAnimation"]) $(k).checked = !!st[k];
   }
 }
 
@@ -260,7 +262,7 @@ $("saveSettings").onclick = async () => {
     brightness: num("brightness"), dimBrightness: num("dimBrightness"), dimAfterMinutes: num("dimAfterMinutes"),
     doneFadeMinutes: num("doneFadeMinutes"), lowBalanceUsd: num("lowBalanceUsd"), rotation: num("rotation"),
     flipHorizontal: $("flipHorizontal").checked, flipVertical: $("flipVertical").checked,
-    offWhenLocked: $("offWhenLocked").checked, oauthFallback: $("oauthFallback").checked,
+    offWhenLocked: $("offWhenLocked").checked, startupAnimation: $("startupAnimation").checked, oauthFallback: $("oauthFallback").checked,
     bottomRightKey: $("bottomRightKey").value, logoImagePath: $("logoImagePath").value,
     logoUrl: $("logoUrl").value, logoUrlNewWindow: $("logoUrlNewWindow").checked,
     workingAnimation: $("workingAnimation").value, workingAnimationPath: $("workingAnimationPath").value,
@@ -291,6 +293,7 @@ $("testKey").onclick = async () => {
 $("clearKey").onclick = async () => { await api("/admin-key", { key: null }); toast("Clé supprimée"); };
 $("saveBalance").onclick = async () => { await api("/balance", { balanceUsd: $("balance").value }); $("balance").value = ""; toast("Solde enregistré"); };
 $("clearBalance").onclick = async () => { await api("/balance", { balanceUsd: null }); toast("Solde effacé"); };
+$("playStartup").onclick = () => api("/startup-animation");
 $("testPattern").onclick = () => api("/test-pattern").then(() => toast("Mire affichée 8 s"));
 $("refresh").onclick = () => api("/refresh").then(() => toast("Rafraîchissement demandé"));
 $("install").onclick = async () => toast(await api("/install"));

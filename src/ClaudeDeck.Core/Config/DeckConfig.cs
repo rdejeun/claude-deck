@@ -53,6 +53,9 @@ public sealed class DisplayConfig
     /// <summary>GIF animé personnel, utilisé quand <see cref="WorkingAnimation"/> vaut <c>gif</c>.</summary>
     public string? WorkingAnimationPath { get; set; }
 
+    /// <summary>Joue l'animation de démarrage (moins de 2 s) à la première connexion du Stream Deck.</summary>
+    public bool StartupAnimation { get; set; } = true;
+
     /// <summary>
     /// Contenu de la touche en bas à droite : <c>logo</c> (défaut) ou <c>api</c> (dépense via l'Admin API, qui exige
     /// un compte d'organisation Console).

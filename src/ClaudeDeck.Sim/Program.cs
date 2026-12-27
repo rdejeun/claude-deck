@@ -153,6 +153,19 @@ static class Gallery
             File.WriteAllBytes(Path.Combine(dir, name + ".png"), ClaudeDeck.Core.Rendering.KeyRenderer.ToPng(r.Render(view)));
 
         // Animations : un cycle complet de chacune.
+        // Animation de démarrage : les six touches côte à côte, une planche par instant.
+        var introDir = Path.Combine(dir, "intro");
+        Directory.CreateDirectory(introDir);
+        var after = new[] { "02-working-thinking", "08-done", "01-idle", "13-five-hour", "14-week-high", "22-logo" }
+            .Select(n => r.Render(views.First(v => v.Name == n).View)).ToArray();
+        using (var intro = new ClaudeDeck.Core.Rendering.StartupAnimation())
+            for (var t = 0; t <= ClaudeDeck.Core.Rendering.StartupAnimation.DurationMs; t += 50)
+            {
+                var keys = intro.Render(t, after);
+                for (var k = 0; k < keys.Length; k++)
+                    File.WriteAllBytes(Path.Combine(introDir, $"i-{t:0000}-{k}.png"), ClaudeDeck.Core.Rendering.KeyRenderer.ToPng(keys[k]));
+            }
+
         var compactDir = Path.Combine(dir, "compact");
         Directory.CreateDirectory(compactDir);
         for (var t = 0; t < 1600; t += 80)
