@@ -65,9 +65,9 @@ public sealed class DeckApi
         switch (req.Method, req.Path)
         {
             case ("POST", ClaudeSettingsInstaller.HookPath):
-                return Authorized(req) ? Hook(req) : HttpResponse.Empty(401);
+                return Authorized(req) ? Hook(req) : Refused(req);
             case ("POST", "/statusline"):
-                return Authorized(req) ? StatusLine(req) : HttpResponse.Empty(401);
+                return Authorized(req) ? StatusLine(req) : Refused(req);
             case ("GET", "/health"):
                 return HttpResponse.Text("ok");
             case ("GET", "/"):
@@ -95,12 +95,35 @@ public sealed class DeckApi
 
     // ───────────── Claude Code ─────────────
 
+    private int _refused;
+    private DateTimeOffset _refusedLoggedAt = DateTimeOffset.MinValue;
+
+    /// <summary>Jeton absent ou périmé : signalé dans le journal (au plus toutes les 10 min), sinon la panne est muette.</summary>
+    private HttpResponse Refused(HttpRequest req)
+    {
+        var count = Interlocked.Increment(ref _refused);
+        var now = _time.GetUtcNow();
+        if (now - _refusedLoggedAt > TimeSpan.FromMinutes(10))
+        {
+            _refusedLoggedAt = now;
+            Log.Warn($"{req.Path} refusé : jeton {(req.Header(ClaudeSettingsInstaller.TokenHeader) is null ? "absent" : "différent de celui de la configuration")} " +
+                     $"({count} depuis le démarrage). Réinstallez l'intégration Claude Code depuis le menu de l'icône, puis relancez les sessions.");
+        }
+        return HttpResponse.Empty(401);
+    }
+
     private HttpResponse Hook(HttpRequest req)
     {
         try
         {
             using var doc = JsonDocument.Parse(req.Body);
-            if (!req.ConnectionItems.TryGetValue("client", out var client))
+            // Un relais annonce son client à chaque requête : pas de mémorisation par connexion.
+            object? client;
+            if (req.Header(ClaudeSettingsInstaller.ClientPidHeader) is not null)
+            {
+                client = SafeResolve(req);
+            }
+            else if (!req.ConnectionItems.TryGetValue("client", out client))
             {
                 // Le processus à l'autre bout de la connexion TCP est le processus Claude Code lui-même.
                 client = SafeResolve(req);
@@ -127,6 +150,7 @@ public sealed class DeckApi
         if (p.Str("trigger") is { } trigger) sb.Append(" trigger=").Append(trigger);   // PreCompact : manual / auto
         if (p.Str("source") is { } source) sb.Append(" source=").Append(source);       // SessionStart : startup, resume, compact…
         if (p.Str("reason") is { } reason) sb.Append(" reason=").Append(reason);       // SessionEnd
+        if (p.Str("error") is { } error && p.Str("hook_event_name") == "StopFailure") sb.Append(" error=").Append(error);
         if (p.Str("agent_id") is { } agent) sb.Append(" agent=").Append(agent);
         if (p.Str("agent_type") is { } at) sb.Append(" agent_type=").Append(at.Length == 0 ? "(interne)" : at);
         if (p.TryGetProperty("background_tasks", out var tasks) && tasks.ValueKind == JsonValueKind.Array)
@@ -144,7 +168,13 @@ public sealed class DeckApi
 
     private ClientProcess? SafeResolve(HttpRequest req)
     {
-        try { return _platform.ResolveClient(req.Remote, _port); }
+        try
+        {
+            // Relais « claude-deck.exe hook » : la connexion vient du relais, qui indique le processus de la session.
+            if (req.Header(ClaudeSettingsInstaller.ClientPidHeader) is { } pid)
+                return int.TryParse(pid, NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id > 0 ? _platform.ProcessById(id) : null;
+            return _platform.ResolveClient(req.Remote, _port);
+        }
         catch (Exception ex)
         {
             Log.Warn($"Identification du processus client impossible : {ex.Message}");
@@ -305,6 +335,7 @@ public sealed class DeckApi
                 {
                     ["id"] = s.Id,
                     ["name"] = s.DisplayName,
+                    ["title"] = s.Title,
                     ["cwd"] = s.Cwd,
                     ["state"] = s.State.ToString(),
                     ["waitReason"] = s.WaitReason.ToString(),

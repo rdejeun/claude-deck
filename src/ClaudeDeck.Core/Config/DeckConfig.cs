@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using ClaudeDeck.Core.Util;
 
 namespace ClaudeDeck.Core.Config;
@@ -176,28 +177,87 @@ public sealed class ConfigStore
 
     private DeckConfig Load()
     {
-        try
+        if (!File.Exists(Path))
         {
-            if (File.Exists(Path))
-            {
-                var cfg = JsonSerializer.Deserialize<DeckConfig>(File.ReadAllText(Path), ConfigJson.Options);
-                if (cfg is not null)
-                {
-                    if (string.IsNullOrWhiteSpace(cfg.Token)) cfg.Token = DeckConfig.NewToken();
-                    if (Migrate(cfg)) Save(cfg);
-                    return cfg;
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            Log.Error($"Configuration illisible ({Path}), valeurs par défaut utilisées", ex);
-            try { File.Copy(Path, Path + ".invalide", overwrite: true); } catch { /* ignoré */ }
+            var fresh = new DeckConfig { SchemaVersion = DeckConfig.CurrentSchemaVersion };
+            Save(fresh);
+            return fresh;
         }
 
-        var fresh = new DeckConfig { SchemaVersion = DeckConfig.CurrentSchemaVersion };
-        Save(fresh);
-        return fresh;
+        var cfg = Read(Path, attempts: 20, out var text, out var error);
+        if (cfg is not null)
+        {
+            var generated = string.IsNullOrWhiteSpace(cfg.Token);
+            if (generated) cfg.Token = DeckConfig.NewToken();
+            if (Migrate(cfg) || generated) Save(cfg);
+            return cfg;
+        }
+
+        // Fichier présent mais illisible (verrouillé, ou erreur de syntaxe après une modification à la main) : on n'y
+        // touche pas. Le remplacer changerait le jeton, et tous les hooks installés seraient refusés.
+        Log.Error($"Configuration illisible ({Path}) : réglages par défaut utilisés en attendant, fichier conservé. {error}");
+        var fallback = new DeckConfig { SchemaVersion = DeckConfig.CurrentSchemaVersion };
+        if (text is not null)
+        {
+            try { File.Copy(Path, Path + ".invalide", overwrite: true); } catch { /* ignoré */ }
+            // Jeton et port restent en général lisibles : l'intégration continue de fonctionner.
+            if (Regex.Match(text, "\"token\"\\s*:\\s*\"([^\"]+)\"") is { Success: true } t) fallback.Token = t.Groups[1].Value;
+            if (Regex.Match(text, "\"port\"\\s*:\\s*(\\d+)") is { Success: true } m && int.TryParse(m.Groups[1].Value, out var port)) fallback.Port = port;
+        }
+        return fallback;
+    }
+
+    /// <summary>
+    /// Lecture seule, sans jamais créer ni modifier le fichier : pour les commandes lancées par Claude Code
+    /// (<c>statusline</c>, <c>hook</c>). Null si la configuration est absente ou illisible.
+    /// </summary>
+    public static DeckConfig? ReadOnly(string directory) =>
+        Read(System.IO.Path.Combine(directory, "config.json"), attempts: 4, out _, out _);
+
+    /// <summary>Lit le fichier, en réessayant s'il est momentanément verrouillé (antivirus, écriture en cours).</summary>
+    private static DeckConfig? Read(string path, int attempts, out string? text, out string? error)
+    {
+        text = null;
+        error = null;
+        for (var attempt = 0; attempt < attempts; attempt++)
+        {
+            if (attempt > 0) Thread.Sleep(50);
+            try
+            {
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(fs);
+                text = reader.ReadToEnd();
+                return JsonSerializer.Deserialize<DeckConfig>(text, ConfigJson.Options);
+            }
+            catch (JsonException ex)
+            {
+                error = ex.Message;
+                return null;
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                error = ex.Message;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Reprend le fichier tel qu'il est sur le disque : un autre processus (<c>claude-deck.exe install</c>) ou une
+    /// modification à la main a pu le changer. Sans effet s'il est illisible.
+    /// </summary>
+    public void Reload()
+    {
+        lock (_gate)
+        {
+            if (Read(Path, attempts: 10, out _, out _) is not { } disk || string.IsNullOrWhiteSpace(disk.Token)) return;
+            Migrate(disk);
+            Current = disk;
+        }
     }
 
     /// <summary>Met à niveau une configuration écrite par une version précédente. Retourne vrai si elle a changé.</summary>
@@ -217,6 +277,7 @@ public sealed class ConfigStore
         DeckConfig snapshot;
         lock (_gate)
         {
+            Reload();
             mutate(Current);
             snapshot = Current;
             Save(snapshot);
@@ -228,10 +289,21 @@ public sealed class ConfigStore
     {
         lock (_gate)
         {
-            var tmp = Path + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(cfg, ConfigJson.Options));
-            File.Move(tmp, Path, overwrite: true);
             Current = cfg;
+            var tmp = $"{Path}.{Environment.ProcessId}.tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(cfg, ConfigJson.Options));
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    File.Move(tmp, Path, overwrite: true);
+                    return;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && attempt < 20)
+                {
+                    Thread.Sleep(50); // fichier lu au même moment par un autre processus
+                }
+            }
         }
     }
 }

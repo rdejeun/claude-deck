@@ -7,6 +7,7 @@ namespace ClaudeDeck.Tests;
 public class InstallerTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), $"cd-inst-{Guid.NewGuid():N}");
+    private const string Exe = @"C:\Outils\Claude Deck\claude-deck.exe";
     private string SettingsPath => Path.Combine(_dir, "settings.json");
 
     public InstallerTests() => Directory.CreateDirectory(_dir);
@@ -26,8 +27,8 @@ public class InstallerTests : IDisposable
         var cfg = new DeckConfig { Port = 47777, Token = "tok" };
         var inst = new ClaudeSettingsInstaller(SettingsPath);
 
-        inst.Install(cfg, "~/AppData/Local/ClaudeDeck/claude-deck.exe statusline", out var previous);
-        inst.Install(cfg, "~/AppData/Local/ClaudeDeck/claude-deck.exe statusline", out var previous2);
+        inst.Install(cfg, Exe, "~/AppData/Local/ClaudeDeck/claude-deck.exe statusline", out var previous);
+        inst.Install(cfg, Exe, "~/AppData/Local/ClaudeDeck/claude-deck.exe statusline", out var previous2);
 
         Assert.Contains("statusline.sh", previous);
         Assert.Null(previous2); // la deuxième fois, la status line est déjà la nôtre
@@ -57,7 +58,7 @@ public class InstallerTests : IDisposable
     public void Install_creates_settings_when_missing()
     {
         var inst = new ClaudeSettingsInstaller(SettingsPath);
-        inst.Install(new DeckConfig(), null, out var previous);
+        inst.Install(new DeckConfig(), Exe, null, out var previous);
         Assert.Null(previous);
         var root = JsonNode.Parse(File.ReadAllText(SettingsPath))!.AsObject();
         Assert.Null(root["statusLine"]);
@@ -69,11 +70,71 @@ public class InstallerTests : IDisposable
     {
         var inst = new ClaudeSettingsInstaller(SettingsPath);
         Assert.Empty(inst.MissingEvents()); // rien d'installé
-        inst.Install(new DeckConfig(), null, out _);
+        inst.Install(new DeckConfig(), Exe, null, out _);
         Assert.Empty(inst.MissingEvents());
         var root = JsonNode.Parse(File.ReadAllText(SettingsPath))!.AsObject();
         root["hooks"]!.AsObject().Remove("PostModelSwitch");
         File.WriteAllText(SettingsPath, root.ToJsonString());
         Assert.Equal(new[] { "PostModelSwitch" }, inst.MissingEvents());
+    }
+
+    [Fact]
+    public void Session_start_uses_a_command_hook_because_http_is_ignored_there()
+    {
+        var inst = new ClaudeSettingsInstaller(SettingsPath);
+        inst.Install(new DeckConfig(), Exe, null, out _);
+        inst.Install(new DeckConfig(), Exe, null, out _);
+
+        var root = JsonNode.Parse(File.ReadAllText(SettingsPath))!.AsObject();
+        var entry = Assert.Single(root["hooks"]!["SessionStart"]!.AsArray()); // pas de doublon
+        var hook = entry!["hooks"]![0]!;
+        Assert.Equal("command", hook["type"]!.GetValue<string>());
+        Assert.Equal(Exe, hook["command"]!.GetValue<string>());
+        Assert.Equal("hook", hook["args"]![0]!.GetValue<string>());
+        Assert.True(hook["async"]!.GetValue<bool>());
+        Assert.Equal(Exe, inst.InstalledExecutable());
+
+        inst.Uninstall(null);
+        Assert.Null(JsonNode.Parse(File.ReadAllText(SettingsPath))!["hooks"]);
+    }
+
+    [Fact]
+    public void Http_session_start_of_older_versions_is_reported_and_replaced()
+    {
+        var cfg = new DeckConfig { Token = "tok" };
+        var inst = new ClaudeSettingsInstaller(SettingsPath);
+        inst.Install(cfg, Exe, null, out _);
+        var root = JsonNode.Parse(File.ReadAllText(SettingsPath))!.AsObject();
+        root["hooks"]!["SessionStart"] = root["hooks"]!["Stop"]!.DeepClone();
+        File.WriteAllText(SettingsPath, root.ToJsonString());
+        Assert.Equal(new[] { "SessionStart" }, inst.MissingEvents());
+
+        inst.Install(cfg, Exe, null, out _);
+        Assert.Empty(inst.MissingEvents());
+        Assert.Single(JsonNode.Parse(File.ReadAllText(SettingsPath))!["hooks"]!["SessionStart"]!.AsArray());
+    }
+
+    [Fact]
+    public void Other_status_line_options_are_kept()
+    {
+        File.WriteAllText(SettingsPath, """{"statusLine":{"type":"command","command":"~/x.sh","padding":2,"refreshInterval":5}}""");
+        new ClaudeSettingsInstaller(SettingsPath).Install(new DeckConfig(), Exe, "~/claude-deck.exe statusline", out var previous);
+        var line = JsonNode.Parse(File.ReadAllText(SettingsPath))!["statusLine"]!;
+        Assert.Equal("~/claude-deck.exe statusline", line["command"]!.GetValue<string>());
+        Assert.Equal(2, line["padding"]!.GetValue<int>());
+        Assert.Equal(5, line["refreshInterval"]!.GetValue<int>());
+        Assert.Contains("x.sh", previous);
+    }
+
+    [Fact]
+    public void Hooks_installed_with_another_token_or_port_are_detected()
+    {
+        var cfg = new DeckConfig { Token = "tok", Port = 47777 };
+        var inst = new ClaudeSettingsInstaller(SettingsPath);
+        Assert.True(inst.MatchesConfig(cfg)); // rien d'installé : rien à signaler
+        inst.Install(cfg, Exe, null, out _);
+        Assert.True(inst.MatchesConfig(cfg));
+        Assert.False(inst.MatchesConfig(new DeckConfig { Token = "autre", Port = 47777 }));
+        Assert.False(inst.MatchesConfig(new DeckConfig { Token = "tok", Port = 47778 }));
     }
 }

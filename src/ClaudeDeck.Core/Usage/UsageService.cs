@@ -161,11 +161,12 @@ public sealed class UsageService : IDisposable
 
                 if (cfg.PlanUsage.OAuthFallback && now >= _nextOAuth)
                 {
-                    // Session du forfait épuisée : interrogation chaque minute, pour suivre les crédits d'utilisation
+                    // Limite du forfait épuisée (session ou semaine) : interrogation chaque minute, pour suivre les crédits d'utilisation
                     // et voir aussitôt une réinitialisation (y compris « Réinitialiser gratuitement » sur claude.ai,
                     // que la status line ne voit qu'à la réponse suivante de Claude).
                     var plan = _plan.Snapshot();
-                    var exhausted = plan.FiveHour is { } f && f.UsedPercent >= 100 && !f.HasReset(now);
+                    bool Exhausted(RateWindow? w) => w is not null && w.UsedPercent >= 100 && !w.HasReset(now);
+                    var exhausted = Exhausted(plan.FiveHour) || Exhausted(plan.SevenDay);
                     _nextOAuth = now + (exhausted ? TimeSpan.FromMinutes(1) : TimeSpan.FromMinutes(Math.Max(1, cfg.PlanUsage.OAuthPollMinutes)));
 
                     // Sinon, inutile d'interroger l'endpoint si une session CLI vient de fournir des valeurs fraîches.
@@ -179,8 +180,8 @@ public sealed class UsageService : IDisposable
                         {
                             _plan.Update(v.FiveHour, v.SevenDay);
                             var credits = v.Credits;
-                            var sessionFull = v.FiveHour is { } fh ? fh.UsedPercent >= 100 : exhausted;
-                            if (credits is { Enabled: true } && (sessionFull || plan.Credits?.Balance is null))
+                            var full = v.FiveHour is null && v.SevenDay is null ? exhausted : Exhausted(v.FiveHour) || Exhausted(v.SevenDay);
+                            if (credits is { Enabled: true } && (full || plan.Credits?.Balance is null))
                             {
                                 if (await _oauth.FetchPrepaidAsync(now, ct).ConfigureAwait(false) is { } prepaid)
                                 {

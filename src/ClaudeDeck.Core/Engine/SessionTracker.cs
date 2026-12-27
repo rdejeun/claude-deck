@@ -15,6 +15,10 @@ public sealed class SessionTracker
     private readonly TimeProvider _time;
     /// <summary>Taille de fenêtre de contexte observée par modèle (status line).</summary>
     private readonly Dictionary<string, long> _windowByModel = new(StringComparer.Ordinal);
+    /// <summary>Sessions terminées (SessionEnd) : une status line tardive ne doit pas les recréer.</summary>
+    private readonly Dictionary<string, DateTimeOffset> _ended = new(StringComparer.Ordinal);
+    /// <summary>Sessions vues une première fois comme remplacées dans leur processus.</summary>
+    private readonly HashSet<string> _replaced = new(StringComparer.Ordinal);
 
     /// <summary>Outils qui, par nature, attendent une réponse de l'utilisateur.</summary>
     private static readonly HashSet<string> UserFacingTools = new(StringComparer.Ordinal)
@@ -43,7 +47,61 @@ public sealed class SessionTracker
 
     public IReadOnlyList<SessionSnapshot> Snapshot()
     {
-        lock (_gate) return _sessions.Values.Select(s => s.Snapshot()).ToList();
+        List<SessionSnapshot> list;
+        lock (_gate) list = _sessions.Values.Select(s => s.Snapshot()).ToList();
+
+        // Plusieurs conversations dans le même dossier : leur titre les distingue mieux que le nom du dossier.
+        foreach (var twins in list.GroupBy(s => s.DisplayName, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).ToList())
+            foreach (var s in twins)
+                if (!string.IsNullOrWhiteSpace(s.Title)) list[list.IndexOf(s)] = s with { TileName = s.Title };
+        return list;
+    }
+
+    /// <summary>Le nom affiché reste celui du dossier de départ, quels que soient les cd de Claude ou le worktree d'un sous-agent.</summary>
+    private static void TrackDirectory(Session s, string? cwd, bool fromSubagent)
+    {
+        if (string.IsNullOrEmpty(cwd)) return;
+        s.ProjectDir ??= ProjectDirectory.FromTranscript(cwd, s.TranscriptPath);
+        if (s.Cwd is not null && (fromSubagent || !s.CwdProvisional)) return;
+        s.Cwd = cwd;
+        s.CwdProvisional = fromSubagent;
+    }
+
+    /// <summary>
+    /// Complète les sessions avec la liste officielle <c>claude agents --json</c> : titre généré, et retrait des sessions
+    /// fantômes (leur processus héberge désormais une autre conversation, deux lectures de suite).
+    /// </summary>
+    public void ApplyRunningSessions(IReadOnlyList<RunningSession> running)
+    {
+        var changed = false;
+        lock (_gate)
+        {
+            var byId = running.Where(r => r.SessionId is not null).GroupBy(r => r.SessionId!).ToDictionary(g => g.Key, g => g.First());
+            var pids = running.Where(r => r.Pid is not null && r.SessionId is not null).Select(r => r.Pid!.Value).ToHashSet();
+            foreach (var s in _sessions.Values.ToList())
+            {
+                if (byId.TryGetValue(s.Id, out var match))
+                {
+                    _replaced.Remove(s.Id);
+                    if (match.Title is null || match.Title == s.GeneratedTitle) continue;
+                    s.GeneratedTitle = match.Title;
+                    changed = true;
+                }
+                else if (s.Client is { } client && pids.Contains(client.Pid))
+                {
+                    if (_replaced.Add(s.Id)) continue;
+                    _replaced.Remove(s.Id);
+                    _sessions.Remove(s.Id);
+                    Log.Info($"Session {s.Id} « {s.DisplayName} » retirée : le processus {client.Pid} héberge une autre conversation");
+                    changed = true;
+                }
+                else
+                {
+                    _replaced.Remove(s.Id);
+                }
+            }
+        }
+        if (changed) Changed?.Invoke();
     }
 
     public int Count
@@ -65,6 +123,7 @@ public sealed class SessionTracker
             if (eventName == "SessionEnd")
             {
                 changed = _sessions.Remove(sessionId, out var ended);
+                _ended[sessionId] = now;
                 if (ended is not null)
                     Log.Info($"Fin de session {sessionId} « {ended.DisplayName} » ({payload.Str("reason") ?? "?"}) — sessions suivies : {_sessions.Count}");
             }
@@ -74,11 +133,11 @@ public sealed class SessionTracker
                 var s = existing ?? new Session(sessionId, now);
                 if (isNew) _sessions[sessionId] = s;
 
+                _ended.Remove(sessionId);
                 s.LastEventAt = now;
-                var cwd = payload.Str("cwd");
-                if (!string.IsNullOrEmpty(cwd)) s.Cwd = cwd;
                 var transcript = payload.Str("transcript_path");
                 if (!string.IsNullOrEmpty(transcript)) s.TranscriptPath = transcript;
+                TrackDirectory(s, payload.Str("cwd"), fromSubagent: !string.IsNullOrEmpty(payload.Str("agent_id")));
                 if (client is not null && (s.Client is null || s.Client.Pid != client.Pid)) s.Client = client;
                 if (isNew)
                     Log.Info($"Nouvelle session {sessionId} « {s.DisplayName} » ({eventName}" +
@@ -93,63 +152,102 @@ public sealed class SessionTracker
         if (changed) Changed?.Invoke();
     }
 
-    private static void Apply(Session s, string eventName, JsonElement p, DateTimeOffset now)
+    private void Apply(Session s, string eventName, JsonElement p, DateTimeOffset now)
     {
-        // Événement émis depuis un sous-agent (champ agent_id) : il travaille encore, même si l'agent principal a fini.
-        var agentId = p.Str("agent_id");
-        if (!string.IsNullOrEmpty(agentId) && eventName is not ("SubagentStart" or "SubagentStop"))
+        // Champ agent_id : événement émis depuis un sous-agent.
+        var agentId = p.Str("agent_id") is { Length: > 0 } a ? a : null;
+
+        if (agentId is null)
         {
-            if (eventName is "Stop" or "StopFailure") return; // ne concerne pas l'agent principal
-            s.RunningAgentIds.Add(agentId);
-            if (s.State is SessionState.Done or SessionState.Idle or SessionState.BackgroundTask)
+            // Modèle et fenêtre de contexte de l'agent principal (dans un sous-agent, ce sont ceux du sous-agent).
+            if (eventName != "SessionStart" && ModelName.Format(p.Str("model")) is { } model)
             {
-                // Le tour principal était fini : la session repasse « au travail », chrono du tour repris.
-                s.AwaitingBackgroundAgents = true;
-                s.TurnStartedAt ??= s.LastTurnStartedAt ?? now;
-                SetState(s, SessionState.Working, now);
+                s.Model = model;
+                s.ModelFromHook = true;
+            }
+            if (p.Obj("context_window")?.Num("context_window_size") is { } size && size > 0)
+            {
+                s.ContextWindowSize = (long)size;
+                if (s.Model is not null) _windowByModel[s.Model] = (long)size;
+            }
+            s.SessionName = p.Str("session_title") ?? s.SessionName;
+        }
+        else if (eventName is "Stop" or "StopFailure" or "Interrupt")
+        {
+            return; // ne concerne pas l'agent principal
+        }
+
+        // Fin d'un outil encore en vol au moment de l'interruption.
+        if (s.Interrupted && eventName is "PostToolUse" or "PostToolUseFailure") return;
+
+        if (agentId is not null && eventName is not ("SubagentStart" or "SubagentStop"))
+        {
+            var resting = s.State is SessionState.Done or SessionState.Idle or SessionState.BackgroundTask;
+            if (p.Str("agent_type") == "web-fetch")
+            {
+                // Sous-agent intégré dont Claude Code ne signale ni le début ni la fin : le suivre laisserait la session
+                // « au travail » pour toujours.
+                if (resting && eventName != "PermissionRequest") return;
+            }
+            else
+            {
+                // Il travaille encore, même si l'agent principal a fini : retour « au travail », chrono du tour repris.
+                s.RunningAgentIds.Add(agentId);
+                if (resting)
+                {
+                    s.AwaitingBackgroundAgents = true;
+                    s.TurnStartedAt ??= s.LastTurnStartedAt ?? now;
+                    SetState(s, SessionState.Working, now);
+                }
             }
         }
 
         switch (eventName)
         {
-            case "SessionStart" when p.Str("source") == "compact" && s.State == SessionState.Compacting:
-                // Redémarrage qui conclut une compaction : on reprend là où l'on en était.
-                s.Model = ModelName.Format(p.Str("model")) ?? s.Model;
-                EndCompaction(s, now);
-                break;
-
             case "SessionStart":
-                // Une reprise ou un /clear repart au repos.
                 s.Model = ModelName.Format(p.Str("model")) ?? s.Model;
-                SetState(s, SessionState.Idle, now);
+                if (p.Str("source") == "compact")
+                {
+                    // Redémarrage qui conclut une compaction : on reprend là où l'on en était.
+                    EndCompaction(s, now);
+                    break;
+                }
+                // Ce hook passe par un programme lancé en arrière-plan : il peut arriver après le premier prompt.
+                if (s.TurnStartedAt is { } started && now - started < LateSessionStart) break;
+                // Une reprise ou un /clear repart au repos.
                 s.CurrentTool = null;
-                s.RunningAgentIds.Clear();
-                s.BackgroundAgents = 0;
-                s.AwaitingBackgroundAgents = false;
+                s.TurnStartedAt = null;
+                s.Interrupted = false;
+                ForgetAgentsAndWaits(s);
+                SetState(s, SessionState.Idle, now);
                 break;
 
             case "UserPromptSubmit":
-                SetState(s, SessionState.Working, now);
+                s.Interrupted = false;
+                s.ExpiredWait = null;
+                // Un agent d'arrière-plan peut attendre une réponse pendant que l'on parle à l'agent principal.
+                if (s.AwaitingBackgroundAgents) s.Waits.RemoveAll(w => w.AgentId is null);
+                else s.Waits.Clear();
                 s.TurnStartedAt = now;
                 s.CurrentTool = null;
                 s.AwaitingBackgroundAgents = false;
+                Settle(s, now);
                 break;
 
             case "PreToolUse":
             {
                 var tool = p.Str("tool_name");
-                s.CurrentTool = tool;
-                if (tool is not null) s.LastTool = tool;
-                if (tool is not null && UserFacingTools.Contains(tool))
-                {
-                    SetState(s, SessionState.Waiting, now, WaitReason.Question);
-                    s.QuestionTitle = QuestionTitleOf(tool, p.Obj("tool_input")) ?? s.QuestionTitle;
-                }
-                else
-                {
-                    SetState(s, SessionState.Working, now);
-                }
+                s.Interrupted = false;
                 s.TurnStartedAt ??= now;
+                if (tool is not null) s.LastTool = tool;
+                // L'agent qui attendait passe à la suite : la demande est réglée (y compris refusée, ce qu'aucun
+                // événement ne signale). Juste après la demande, c'est plutôt un outil lancé en parallèle.
+                s.Waits.RemoveAll(w => w.Concerns(agentId) && (w.Tool is null || now - w.Since > ParallelTools));
+                if (s.ExpiredWait?.Concerns(agentId) == true) s.ExpiredWait = null;
+                if (IsQuestionTool(tool))
+                    AddWait(s, agentId, tool, WaitReason.Question, QuestionTitleOf(tool, p.Obj("tool_input")), now);
+                if (s.Waits.Count == 0) s.CurrentTool = tool;
+                Settle(s, now, fromSubagent: agentId is not null);
                 break;
             }
 
@@ -158,53 +256,70 @@ public sealed class SessionTracker
                 // Dans l'extension VS Code (et Claude Desktop), les questions passent aussi par le circuit des
                 // permissions : un PermissionRequest pour AskUserQuestion / ExitPlanMode est une question.
                 var tool = p.Str("tool_name");
-                if (tool is not null) s.CurrentTool = s.LastTool = tool;
-                SetState(s, SessionState.Waiting, now, IsQuestionTool(tool) ? WaitReason.Question : WaitReason.Permission);
-                if (IsQuestionTool(tool)) s.QuestionTitle = QuestionTitleOf(tool, p.Obj("tool_input")) ?? s.QuestionTitle;
+                if (tool is not null) s.LastTool = tool;
+                var question = IsQuestionTool(tool);
+                AddWait(s, agentId, tool, question ? WaitReason.Question : WaitReason.Permission,
+                    question ? QuestionTitleOf(tool, p.Obj("tool_input")) : null, now);
+                Settle(s, now);
                 break;
             }
 
             case "PostToolUse":
             case "PostToolUseFailure":
             case "PermissionDenied":
-                s.CurrentTool = null;
-                SetState(s, SessionState.Working, now);
+            {
+                var tool = p.Str("tool_name");
+                bool Answered(PendingWait w) => w.Concerns(agentId) && (w.Tool is null || tool is null || w.Tool == tool);
+                s.Waits.RemoveAll(Answered);
+                if (s.ExpiredWait is { } expired && Answered(expired)) s.ExpiredWait = null;
+                if (s.Waits.Count == 0) s.CurrentTool = null;
                 s.TurnStartedAt ??= now;
+                Settle(s, now, fromSubagent: agentId is not null);
                 break;
+            }
 
             case "Notification":
                 switch (p.Str("notification_type"))
                 {
                     case "permission_prompt":
-                        // Rappel envoyé ~6 s après une demande en attente : il porte le type « permission » même
-                        // quand l'attente est une question (outil AskUserQuestion en cours, ou texte qui le dit).
-                        SetState(s, SessionState.Waiting, now, IsQuestionTool(s.CurrentTool) ||
-                            (s.State == SessionState.Waiting && s.WaitReason == WaitReason.Question) ||
-                            MentionsQuestion(p.Str("message")) || MentionsQuestion(p.Str("title"))
-                                ? WaitReason.Question
-                                : WaitReason.Permission);
+                        // Rappel envoyé ~6 s après une demande restée sans réponse. Il porte le type « permission » même
+                        // pour une question : on garde ce que l'on sait déjà de l'attente.
+                        if (s.Waits.Count == 0)
+                        {
+                            var isQuestion = IsQuestionTool(s.CurrentTool) ||
+                                             MentionsQuestion(p.Str("message")) || MentionsQuestion(p.Str("title"));
+                            s.Waits.Add(s.ExpiredWait ??
+                                        new PendingWait(agentId, null, isQuestion ? WaitReason.Question : WaitReason.Permission, now));
+                        }
+                        s.ExpiredWait = null;
+                        foreach (var w in s.Waits) w.Reminded = true;
+                        Settle(s, now);
                         break;
                     case "elicitation_dialog":
                     case "elicitation_url_dialog":
                     case "agent_needs_input":
-                        SetState(s, SessionState.Waiting, now, WaitReason.Question);
                         // Formulaire MCP : à défaut d'en-tête, le titre (ou le message) de la notification.
-                        s.QuestionTitle ??= p.Str("title") ?? p.Str("message");
+                        if (!s.Waits.Any(w => w.Reason == WaitReason.Question))
+                            AddWait(s, agentId, null, WaitReason.Question, p.Str("title") ?? p.Str("message"), now);
+                        Settle(s, now);
+                        break;
+                    case "elicitation_response":
+                    case "elicitation_complete":
+                        if (s.Waits.RemoveAll(w => w.Tool is null && w.Reason == WaitReason.Question) > 0) Settle(s, now);
                         break;
                     case "idle_prompt":
-                        // Claude attend une saisie : si l'on croyait qu'il travaillait, le tour a été
-                        // interrompu (Échap) sans événement Stop.
+                        // Claude attend une saisie : si l'on croyait qu'il travaillait (ou attendait une réponse), le tour
+                        // a été interrompu (Échap) sans événement Stop.
                         // Ce rappel n'est envoyé que lorsqu'aucun agent d'arrière-plan ne tourne plus.
                         if (s.AwaitingBackgroundAgents)
                         {
-                            s.AwaitingBackgroundAgents = false;
-                            s.BackgroundAgents = 0;
-                            s.RunningAgentIds.Clear();
+                            ForgetAgentsAndWaits(s);
                             EndTurn(s, now);
                             SetState(s, SessionState.Done, now);
                         }
-                        else if (s.State is SessionState.Working or SessionState.Compacting)
+                        else if (IsActive(s.State))
                         {
+                            ForgetAgentsAndWaits(s);
                             EndTurn(s, now);
                             SetState(s, SessionState.Idle, now);
                         }
@@ -212,50 +327,74 @@ public sealed class SessionTracker
                 }
                 break;
 
+            case "Interrupt":
+                // Échap, bouton d'arrêt, refus qui met fin au tour : aucun Stop ne suivra. Un agent d'arrière-plan
+                // survivant ranimera la session à son prochain outil.
+                if (!IsActive(s.State)) break;
+                s.Interrupted = true;
+                ForgetAgentsAndWaits(s);
+                EndTurn(s, now);
+                SetState(s, SessionState.Idle, now);
+                break;
+
             case "Stop":
             {
                 // « Stop » = l'agent principal a fini de répondre, pas forcément la fin du travail : des agents lancés
-                // en arrière-plan peuvent continuer (liste « background_tasks »). La session reste alors « au travail »
-                // et le chrono continue, jusqu'à ce que ces agents soient terminés.
-                // Deux signaux, l'un ou l'autre suffit : la liste « background_tasks » (absente de certaines versions),
-                // et les sous-agents démarrés (SubagentStart) dont on n'a pas encore reçu le SubagentStop.
+                // en arrière-plan peuvent continuer. La session reste alors « au travail » et le chrono continue.
+                // La liste « background_tasks » fait foi ; si elle manque (versions anciennes), on se fie aux
+                // sous-agents démarrés (SubagentStart) dont on n'a pas encore reçu le SubagentStop.
                 // Sans agent restant mais avec une commande shell de fond : état « tâche de fond », chrono conservé.
                 s.CurrentTool = null;
+                s.ExpiredWait = null;
+                s.Waits.RemoveAll(w => w.AgentId is null);
                 var background = CountBackgroundAgents(p);
                 s.BackgroundAgents = background ?? 0;
-                s.BackgroundShells = CountBackgroundShells(p) ?? 0;
+                ReadShells(s, p);
+                if (background is null) s.BackgroundShells = 0;
+                if (background == 0) s.RunningAgentIds.Clear();
                 if (background > 0 || s.RunningAgentIds.Count > 0)
                 {
                     s.AwaitingBackgroundAgents = true;
-                    SetState(s, SessionState.Working, now);
+                    Settle(s, now);
                 }
                 else
                 {
-                    s.AwaitingBackgroundAgents = false;
+                    ForgetAgentsAndWaits(s);
                     FinishOrWaitForShells(s, now);
                 }
                 break;
             }
 
             case "StopFailure":
+                s.Waits.Clear();
+                s.ExpiredWait = null;
+                s.ErrorKind = p.Str("error");
                 EndTurn(s, now);
                 SetState(s, SessionState.Error, now);
                 break;
 
             case "PostModelSwitch":
-                s.Model = ModelName.Format(p.Str("to_model")) ?? s.Model;
+                if (ModelName.Format(p.Str("to_model")) is { } switched)
+                {
+                    s.Model = switched;
+                    s.ModelFromHook = true;
+                    s.ContextWindowSize = null;
+                }
                 break;
 
             case "SubagentStart":
-                if (p.Str("agent_id") is { Length: > 0 } startedId) s.RunningAgentIds.Add(startedId);
+                if (agentId is not null) s.RunningAgentIds.Add(agentId);
                 break;
 
             case "SubagentStop":
             {
                 // Claude Code envoie aussi SubagentStop pour ses agents internes (suggestions, /btw) sans SubagentStart :
                 // on ne retire que des agents connus, au lieu de décrémenter un compteur.
-                var stoppedId = p.Str("agent_id");
-                if (!string.IsNullOrEmpty(stoppedId)) s.RunningAgentIds.Remove(stoppedId);
+                if (agentId is not null)
+                {
+                    s.RunningAgentIds.Remove(agentId);
+                    s.Waits.RemoveAll(w => w.AgentId == agentId);
+                }
 
                 // La compaction est menée par un agent interne (agent_type vide) : sa fin conclut la compaction,
                 // même quand PostCompact n'est pas envoyé.
@@ -263,24 +402,38 @@ public sealed class SessionTracker
 
                 // La liste « background_tasks » de ce SubagentStop contient encore l'agent qui s'arrête : on l'en retire.
                 // (seulement pour un vrai sous-agent : les agents internes, sans type, ne figurent pas dans cette liste).
-                var isRealSubagent = !string.IsNullOrEmpty(stoppedId) && !string.IsNullOrEmpty(p.Str("agent_type"));
-                if (CountBackgroundAgents(p, excludeStoppingAgent: isRealSubagent ? stoppedId : null) is { } background)
+                var isRealSubagent = agentId is not null && !string.IsNullOrEmpty(p.Str("agent_type"));
+                if (CountBackgroundAgents(p, excludeStoppingAgent: isRealSubagent ? agentId : null) is { } background)
+                {
                     s.BackgroundAgents = background;
-                if (CountBackgroundShells(p) is { } shells) s.BackgroundShells = shells;
-                else if (s.RunningAgentIds.Count == 0) s.BackgroundAgents = 0;
+                    // L'agent principal a fini : plus aucun sous-agent ne peut tourner hors de cette liste.
+                    if (background == 0 && s.AwaitingBackgroundAgents) s.RunningAgentIds.Clear();
+                    ReadShells(s, p);
+                }
+                else if (s.RunningAgentIds.Count == 0)
+                {
+                    s.BackgroundAgents = 0;
+                }
+
                 if (s.AwaitingBackgroundAgents && s.BackgroundAgents == 0 && s.RunningAgentIds.Count == 0)
                 {
-                    s.AwaitingBackgroundAgents = false;
+                    ForgetAgentsAndWaits(s);
                     FinishOrWaitForShells(s, now);
                 }
                 else if (s.State == SessionState.BackgroundTask && s.BackgroundShells == 0)
                 {
                     FinishOrWaitForShells(s, now);
                 }
+                else if (s.State == SessionState.Waiting)
+                {
+                    Settle(s, now);
+                }
                 break;
             }
 
             case "PreCompact":
+                // Compaction du contexte d'un sous-agent : la session principale n'est pas concernée.
+                if (agentId is not null) break;
                 // Compaction d'une session au repos (souvent automatique) : rien à signaler, la tuile reste « > ».
                 if (s.State == SessionState.Idle) break;
                 if (s.State != SessionState.Compacting) s.StateBeforeCompact = s.State;
@@ -288,12 +441,78 @@ public sealed class SessionTracker
                 break;
 
             case "PostCompact":
-                EndCompaction(s, now);
+                if (agentId is null) EndCompaction(s, now);
                 break;
         }
     }
 
-    /// <summary>Fin de compaction : au travail si un tour est en cours, sinon l'état d'avant (terminé, erreur) ou au repos.</summary>
+    /// <summary>
+    /// Délai après lequel une permission sans rappel est considérée comme accordée : Claude Code n'envoie aucun événement
+    /// quand l'utilisateur accepte, mais rappelle au bout de ~6 s une demande restée sans réponse.
+    /// </summary>
+    public TimeSpan PermissionReminderDelay { get; set; } = TimeSpan.FromSeconds(8);
+
+    /// <summary>Un autre outil du même agent dans ce délai a été lancé en parallèle de celui qui attend.</summary>
+    private static readonly TimeSpan ParallelTools = TimeSpan.FromSeconds(3);
+
+    /// <summary>Retard toléré du hook SessionStart sur le premier prompt.</summary>
+    private static readonly TimeSpan LateSessionStart = TimeSpan.FromSeconds(10);
+
+    private static bool IsActive(SessionState state) =>
+        state is SessionState.Working or SessionState.Waiting or SessionState.Compacting;
+
+    private static void AddWait(Session s, string? agentId, string? tool, WaitReason reason, string? title, DateTimeOffset now)
+    {
+        s.ExpiredWait = null;
+        var known = s.Waits.Find(w => w.AgentId == agentId && w.Tool == tool);
+        if (known is null)
+        {
+            known = new PendingWait(agentId, tool, reason, now);
+            s.Waits.Add(known);
+        }
+        else if (reason == WaitReason.Permission)
+        {
+            known.Since = now; // nouvelle demande pour le même outil
+            known.Reminded = false;
+        }
+        known.Title = title ?? known.Title;
+    }
+
+    private static void ForgetAgentsAndWaits(Session s)
+    {
+        s.Waits.Clear();
+        s.ExpiredWait = null;
+        s.RunningAgentIds.Clear();
+        s.BackgroundAgents = 0;
+        s.AwaitingBackgroundAgents = false;
+    }
+
+    /// <summary>État d'un tour en cours : en attente tant qu'une demande n'a pas de réponse, sinon au travail.</summary>
+    /// <param name="fromSubagent">L'activité d'un sous-agent n'interrompt pas la compaction de l'agent principal.</param>
+    private static void Settle(Session s, DateTimeOffset now, bool fromSubagent = false)
+    {
+        if (s.Waits.Count > 0)
+        {
+            var shown = s.Waits[0];
+            if (shown.Tool is not null) s.CurrentTool = shown.Tool;
+            SetState(s, SessionState.Waiting, now, shown.Reason);
+            if (shown.Reason == WaitReason.Question) s.QuestionTitle = shown.Title;
+            return;
+        }
+        if (fromSubagent && s.State == SessionState.Compacting) return;
+        s.TurnStartedAt ??= now;
+        SetState(s, SessionState.Working, now);
+    }
+
+    /// <summary>Commandes shell d'arrière-plan : nombre et ligne de commande, si la liste est fournie.</summary>
+    private static void ReadShells(Session s, JsonElement p)
+    {
+        if (CountBackgroundShells(p) is not { } shells) return;
+        s.BackgroundShells = shells;
+        s.ShellCommand = shells == 0 ? null : p.GetProperty("background_tasks").EnumerateArray().Where(IsRunningShell)
+            .Select(t => t.Str("command") ?? t.Str("description")).FirstOrDefault(c => !string.IsNullOrWhiteSpace(c));
+    }
+
     /// <summary>Fin du travail de Claude : « tâche de fond » si une commande shell tourne encore, sinon « Terminé ».</summary>
     private static void FinishOrWaitForShells(Session s, DateTimeOffset now)
     {
@@ -312,14 +531,22 @@ public sealed class SessionTracker
     internal static int? CountBackgroundShells(JsonElement p)
     {
         if (!p.TryGetProperty("background_tasks", out var tasks) || tasks.ValueKind != JsonValueKind.Array) return null;
-        return tasks.EnumerateArray().Count(t =>
-            t.Str("type") is "shell" or "local_bash" &&
-            t.Str("status") is not ("completed" or "failed" or "killed" or "cancelled"));
+        return tasks.EnumerateArray().Count(IsRunningShell);
     }
 
+    private static bool IsRunningShell(JsonElement t) =>
+        t.Str("type") is "shell" or "local_bash" &&
+        t.Str("status") is not ("completed" or "failed" or "killed" or "cancelled");
+
+    /// <summary>Fin de compaction : au travail si un tour est en cours, sinon l'état d'avant (terminé, erreur) ou au repos.</summary>
     private static void EndCompaction(Session s, DateTimeOffset now)
     {
         if (s.State != SessionState.Compacting) return;
+        if (s.Waits.Count > 0)
+        {
+            Settle(s, now);
+            return;
+        }
         var next = s.StateBeforeCompact == SessionState.BackgroundTask ? SessionState.BackgroundTask
             : s.TurnStartedAt is not null || s.AwaitingBackgroundAgents ? SessionState.Working
             : s.StateBeforeCompact is SessionState.Done or SessionState.Error ? s.StateBeforeCompact
@@ -394,6 +621,7 @@ public sealed class SessionTracker
         s.State = state;
         s.WaitReason = state == SessionState.Waiting ? reason : WaitReason.None;
         if (s.WaitReason != WaitReason.Question) s.QuestionTitle = null;
+        if (state != SessionState.Error) s.ErrorKind = null;
     }
 
     /// <summary>
@@ -424,16 +652,18 @@ public sealed class SessionTracker
         {
             if (!_sessions.TryGetValue(sessionId, out var s))
             {
+                if (_ended.ContainsKey(sessionId)) return;
                 // La status line peut précéder le premier hook (ex. : daemon démarré en cours de session).
                 s = new Session(sessionId, now);
                 _sessions[sessionId] = s;
             }
 
             var ws = payload.Obj("workspace");
-            s.Cwd = ws?.Str("current_dir") ?? payload.Str("cwd") ?? s.Cwd;
+            s.Cwd ??= ws?.Str("project_dir") ?? ws?.Str("current_dir") ?? payload.Str("cwd");
             s.ProjectDir = ws?.Str("project_dir") ?? s.ProjectDir;
             s.SessionName = payload.Str("session_name") ?? s.SessionName;
-            s.Model = payload.Obj("model")?.Str("display_name") ?? s.Model;
+            // Même mise en forme que les autres sources, pour que le nom n'alterne pas de l'une à l'autre.
+            s.Model = ModelName.Format(payload.Obj("model")?.Str("id")) ?? payload.Obj("model")?.Str("display_name") ?? s.Model;
             var ctxWindow = payload.Obj("context_window");
             if (ctxWindow?.Num("used_percentage") is { } pct)
             {
@@ -483,7 +713,7 @@ public sealed class SessionTracker
             lock (_gate)
             {
                 if (!_sessions.TryGetValue(id, out var s)) continue;
-                if (model is not null && s.Model != model)
+                if (model is not null && s.Model != model && !(s.ModelFromHook && s.Model is not null))
                 {
                     s.Model = model;
                     changed = true;
@@ -493,9 +723,9 @@ public sealed class SessionTracker
                 var statusLineFresh = s.ContextFromStatusLineAt is { } at && now - at < TimeSpan.FromMinutes(2);
                 if (!statusLineFresh && info.ContextTokens is { } tokens && tokens > 0)
                 {
-                    var key = model ?? s.Model;
-                    var known = key is not null && _windowByModel.TryGetValue(key, out var w) ? w : (long?)null;
-                    var window = known ?? (tokens > 200_000 ? 1_000_000 : 200_000);
+                    var key = s.Model ?? model;
+                    var known = s.ContextWindowSize ?? (key is not null && _windowByModel.TryGetValue(key, out var w) ? w : (long?)null);
+                    var window = ContextWindows.Usable(key, known, tokens);
                     var pct = Math.Min(100.0, tokens * 100.0 / window);
                     if (s.ContextUsedPercent != pct || s.ContextEstimated != (known is null))
                     {
@@ -532,6 +762,9 @@ public sealed class SessionTracker
         bool changed = false;
         lock (_gate)
         {
+            foreach (var (id, at) in _ended.ToList())
+                if (now - at > TimeSpan.FromMinutes(10)) _ended.Remove(id);
+
             foreach (var s in _sessions.Values.ToList())
             {
                 var dead = s.Client is not null && isAlive is not null && !isAlive(s.Client);
@@ -542,6 +775,17 @@ public sealed class SessionTracker
                              (dead ? $"processus {s.Client?.Name}#{s.Client?.Pid} terminé" : "aucun événement depuis 12 h"));
                     changed = true;
                     continue;
+                }
+
+                // Permission sans rappel : l'utilisateur a répondu, l'outil est en cours.
+                var granted = s.Waits.FindLast(w => w is { Reason: WaitReason.Permission, Tool: not null, Reminded: false } &&
+                                                    now - w.Since > PermissionReminderDelay);
+                if (granted is not null)
+                {
+                    s.Waits.Remove(granted);
+                    s.ExpiredWait = granted;
+                    if (s.State == SessionState.Waiting) Settle(s, now);
+                    changed = true;
                 }
 
                 if (s.State == SessionState.Compacting && now - s.LastEventAt > CompactionTimeout)

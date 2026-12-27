@@ -111,6 +111,7 @@ static class Gallery
         var b = new ClaudeDeck.Core.Rendering.KeyViewBuilder(TimeZoneInfo.Utc)
         {
             WorkingAnimation = ClaudeDeck.Core.Rendering.SpriteAnimation.LoadEmbeddedClaudeSpinner(),
+            LimitResetsAt = now.AddMinutes(43),
         };
         using var r = new ClaudeDeck.Core.Rendering.KeyRenderer(80);
         ClaudeDeck.Core.Model.SessionSnapshot S(ClaudeDeck.Core.Model.SessionState st, string? tool = null,
@@ -128,9 +129,11 @@ static class Gallery
             ("07-waiting-question", b.Session(S(ClaudeDeck.Core.Model.SessionState.Waiting, "AskUserQuestion", ClaudeDeck.Core.Model.WaitReason.Question) with { QuestionTitle = "Framework" }, now, 0)),
             ("08-done", b.Session(S(ClaudeDeck.Core.Model.SessionState.Done), now, 0)),
             ("09-compacting", b.Session(S(ClaudeDeck.Core.Model.SessionState.Compacting), now, 0)),
-            ("10-error", b.Session(S(ClaudeDeck.Core.Model.SessionState.Error), now, 0)),
+            ("10-error", b.Session(S(ClaudeDeck.Core.Model.SessionState.Error) with { ErrorKind = "server_error" }, now, 0)),
+            ("10b-limit", b.Session(S(ClaudeDeck.Core.Model.SessionState.Error) with { ErrorKind = "rate_limit" }, now, 0)),
+            ("10c-same-folder", b.Session(S(ClaudeDeck.Core.Model.SessionState.Working) with { TileName = "Fiche-04 regroupement" }, now, 250)),
             ("11-hidden-waiting", b.Session(S(ClaudeDeck.Core.Model.SessionState.Working, "Edit"), now, 0, 2, 1)),
-            ("11b-background-shell", b.Session(S(ClaudeDeck.Core.Model.SessionState.BackgroundTask), now, 0)),
+            ("11b-background-shell", b.Session(S(ClaudeDeck.Core.Model.SessionState.BackgroundTask) with { ShellCommand = "npm run dev" }, now, 0)),
             ("12-empty", b.Session(null, now, 0)),
             ("13-five-hour", b.PlanWindow("SESSION", new(62.4, now.AddMinutes(135), now, "statusline"), now, false)),
             ("13b-session-credits", b.SessionWindow(new(100, now.AddMinutes(135), now, "statusline"), new ClaudeDeck.Core.Usage.UsageCredits(true, 50m, 12.40m, "EUR", now), now)),
@@ -160,7 +163,7 @@ static class Gallery
         Directory.CreateDirectory(gearDir);
         for (var t = 0; t < 8000; t += 125)
             File.WriteAllBytes(Path.Combine(gearDir, $"gear-{t:0000}.png"),
-                ClaudeDeck.Core.Rendering.KeyRenderer.ToPng(r.Render(b.Session(S(ClaudeDeck.Core.Model.SessionState.BackgroundTask), now, t))));
+                ClaudeDeck.Core.Rendering.KeyRenderer.ToPng(r.Render(b.Session(S(ClaudeDeck.Core.Model.SessionState.BackgroundTask) with { ShellCommand = "npm run dev" }, now, t))));
 
         var anim = Path.Combine(dir, "anim");
         Directory.CreateDirectory(anim);

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using ClaudeDeck.Core.Model;
 using ClaudeDeck.Core.Usage;
 
@@ -29,6 +30,8 @@ public sealed class KeyViewBuilder
         public static readonly Rgb DoneBg = Rgb.Hex(0x0E3B23), DoneFg = Rgb.Hex(0xDCFCE7), DoneAccent = Rgb.Hex(0x4ADE80);
         public static readonly Rgb CompactBg = Rgb.Hex(0x2E1065), CompactFg = Rgb.Hex(0xEDE9FE), CompactAccent = Rgb.Hex(0xA78BFA);
         public static readonly Rgb ErrBg = Rgb.Hex(0x450A0A), ErrFg = Rgb.Hex(0xFEE2E2), ErrAccent = Rgb.Hex(0xF87171);
+        // Limite du forfait atteinte : ambre, distinct d'une vraie panne.
+        public static readonly Rgb LimitBg = Rgb.Hex(0x3A2600), LimitFg = Rgb.Hex(0xFEF3C7), LimitMuted = Rgb.Hex(0xFCD34D);
         public static readonly Rgb GaugeBg = Rgb.Hex(0x111318), GaugeFg = Rgb.Hex(0xF3F4F6), GaugeMuted = Rgb.Hex(0x9CA3AF);
         public static readonly Rgb StaleFg = Rgb.Hex(0x6B7280), StaleBar = Rgb.Hex(0x4B5563);
         public static readonly Rgb Green = Rgb.Hex(0x22C55E), Amber = Rgb.Hex(0xF59E0B), Red = Rgb.Hex(0xEF4444);
@@ -45,6 +48,14 @@ public sealed class KeyViewBuilder
     /// <summary>Animation de l'état « travaille ». Null = anneau vectoriel.</summary>
     public SpriteAnimation? WorkingAnimation { get; set; }
 
+    /// <summary>Heure à laquelle la limite du forfait épuisée se réinitialise, ou null si aucune ne l'est.</summary>
+    public DateTimeOffset? LimitResetsAt { get; set; }
+
+    /// <summary>Retient la fin de la limite épuisée (la plus tardive si les deux le sont).</summary>
+    public void TrackLimits(PlanUsageSnapshot plan, DateTimeOffset now) =>
+        LimitResetsAt = new[] { plan.FiveHour, plan.SevenDay }
+            .Where(w => w is not null && w.UsedPercent >= 99 && !w.HasReset(now)).Max(w => w!.ResetsAt);
+
     /// <param name="animMs">Horloge d'animation en millisecondes (clignotement, spinner, GIF).</param>
     /// <param name="phaseOffsetMs">Décalage propre à la touche, pour que plusieurs sessions ne s'animent pas en phase.</param>
     public KeyView Session(SessionSnapshot? s, DateTimeOffset now, long animMs, int hiddenCount = 0, int hiddenWaiting = 0, long phaseOffsetMs = 0)
@@ -56,7 +67,7 @@ public sealed class KeyViewBuilder
         }
         else
         {
-            var title = s.DisplayName;
+            var title = s.TileLabel;
             // Clignotement à 1 Hz pendant les 10 premières secondes d'une attente, puis bleu vif fixe.
             var blinkOn = now - s.StateSince >= BlinkDuration || animMs / 500 % 2 == 0;
             var phase = (animMs + phaseOffsetMs) % 1000 / 1000.0;
@@ -78,12 +89,13 @@ public sealed class KeyViewBuilder
                 },
                 SessionState.BackgroundTask => new KeyView
                 {
-                    // Mêmes couleurs que le travail ; roue crantée lente (un tour en 8 s, par pas bien visibles de 1/24) ; « Shell ».
+                    // Mêmes couleurs que le travail ; roue crantée lente (un tour en 8 s, par pas bien visibles de 1/24) ;
+                    // la commande qui tourne.
                     Background = C.WorkBg, Foreground = C.WorkFg, Accent = C.WorkAccent, Muted = C.WorkMuted,
                     Title = title,
                     Icon = KeyIcon.Gear,
                     SpinnerPhase = Math.Floor((animMs + phaseOffsetMs) % 8000 / 8000.0 * 24) / 24,
-                    Main = "Shell", MainRegular = true,
+                    Main = ShellLabel(s.ShellCommand), MainRegular = true,
                     Sub = s.TurnStartedAt is { } bt ? Chrono(now - bt) : null,
                     SubMono = true,
                 },
@@ -116,10 +128,17 @@ public sealed class KeyViewBuilder
                     Main = "Compaction", MainRegular = true,
                     Sub = Chrono(now - s.StateSince), SubMono = true,
                 },
+                SessionState.Error when s.ErrorKind == "rate_limit" => new KeyView
+                {
+                    Background = C.LimitBg, Foreground = C.LimitFg, Accent = C.Amber, Muted = C.LimitMuted,
+                    Title = title, Icon = KeyIcon.Clock, Main = "Limite", MainRegular = true,
+                    // Heure de retour si une limite du forfait est épuisée ; sinon simple excès de débit passager.
+                    Sub = LimitResetsAt is { } back ? "→ " + ResetLabel(back, now, weekly: false) : Ago(now - s.StateSince),
+                },
                 SessionState.Error => new KeyView
                 {
                     Background = C.ErrBg, Foreground = C.ErrFg, Accent = C.ErrAccent, Muted = Rgb.Hex(0xFCA5A5),
-                    Title = title, Icon = KeyIcon.Cross, Main = "Erreur API",
+                    Title = title, Icon = KeyIcon.Cross, Main = ErrorLabel(s.ErrorKind), MainRegular = true,
                     Sub = Ago(now - s.StateSince),
                 },
                 _ => new KeyView
@@ -168,6 +187,51 @@ public sealed class KeyViewBuilder
             "Skill" => "Skill",
             _ => tool,
         };
+    }
+
+    /// <summary>Cause d'une erreur (champ « error » de StopFailure), en un mot.</summary>
+    public static string ErrorLabel(string? kind) => kind switch
+    {
+        "rate_limit" => "Limite",
+        "server_error" => "Serveur",
+        "authentication_failed" or "oauth_org_not_allowed" or "cloud_credential_error" => "Connexion",
+        "account_on_hold" => "Compte",
+        "billing_error" => "Paiement",
+        "invalid_request" => "Requête",
+        "model_not_found" => "Modèle",
+        "max_output_tokens" => "Trop long",
+        _ => "Erreur API",
+    };
+
+    /// <summary>
+    /// Partie parlante d'une ligne de commande : « cd app &amp;&amp; npm run dev -- --port 3000 | tee log » → « npm run dev ».
+    /// </summary>
+    public static string ShellLabel(string? command)
+    {
+        const string fallback = "Shell";
+        if (string.IsNullOrWhiteSpace(command)) return fallback;
+        foreach (var part in Regex.Split(command, @"&&|\|\|?|;|\r?\n"))
+        {
+            var words = Regex.Matches(part, "\"[^\"]*\"|'[^']*'|\\S+").Select(m => m.Value.Trim('"', '\'')).ToList();
+            // Variables d'environnement, « & » de PowerShell et enveloppes qui n'apprennent rien.
+            while (words.Count > 0)
+            {
+                if (Regex.IsMatch(words[0], @"^\w+=") || words[0] is "&" or "nohup" or "exec" or "time" or "sudo" or "npx") words.RemoveAt(0);
+                else if (words[0] == "timeout") words.RemoveRange(0, Math.Min(2, words.Count));
+                else break;
+            }
+            if (words.Count == 0 || words[0].StartsWith('#') || words[0].StartsWith('$') ||
+                words[0] is "cd" or "pushd" or "export" or "set" or "source" or "." or "sleep" or "echo" or "mkdir" or "Set-Location") continue;
+
+            var program = words[0].Split('/', '\\')[^1];
+            if (program.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) program = program[..^4];
+            if (program.Length == 0) continue;
+            // Sous-commande et cible, jusqu'à la première option, redirection ou chemin.
+            var rest = words.Skip(1).TakeWhile(w => Regex.IsMatch(w, @"^[\p{L}\p{N}_][\p{L}\p{N}_.:-]*$")).Take(2);
+            var label = string.Join(' ', rest.Prepend(program));
+            return label;
+        }
+        return fallback;
     }
 
     private static string Capitalize(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..];
@@ -224,16 +288,30 @@ public sealed class KeyViewBuilder
             BarColor = color,
             Foreground = stale ? C.StaleFg : C.GaugeFg,
             Sub = w.ResetsAt is { } r ? "→ " + ResetLabel(r, now, weekly) : null,
+            Pace = w.ResetsAt is { } end && !stale ? Elapsed(end, now, weekly ? TimeSpan.FromDays(7) : TimeSpan.FromHours(5)) : null,
         };
     }
 
     /// <summary>
-    /// Tuile « SESSION » : comme <see cref="PlanWindow"/>, sauf quand la session du forfait est épuisée (100 %) et que les
-    /// crédits d'utilisation sont activés : elle affiche alors le solde de crédits (reste jusqu'au plafond mensuel).
+    /// Part écoulée de la fenêtre : une barre qui dépasse ce repère annonce une limite atteinte avant la réinitialisation.
     /// </summary>
-    public KeyView SessionWindow(RateWindow? w, UsageCredits? credits, DateTimeOffset now)
+    private static double Elapsed(DateTimeOffset end, DateTimeOffset now, TimeSpan length) =>
+        // Arrondi au pixel (64 px de barre) : l'image n'est pas renvoyée au Stream Deck sans changement visible.
+        Math.Round(Math.Clamp(1 - (end - now) / length, 0, 1) * 64) / 64;
+
+    /// <summary>
+    /// Tuiles « SESSION » et « SEMAINE » : comme <see cref="PlanWindow"/>, sauf quand la limite est épuisée (100 %) et que
+    /// les crédits d'utilisation sont activés : la tuile affiche alors le solde de crédits (reste jusqu'au plafond mensuel).
+    /// </summary>
+    public KeyView SessionWindow(RateWindow? w, UsageCredits? credits, DateTimeOffset now) =>
+        WindowOrCredits(PlanWindow("SESSION", w, now, weekly: false), w, credits, now);
+
+    /// <inheritdoc cref="SessionWindow"/>
+    public KeyView WeekWindow(RateWindow? w, UsageCredits? credits, DateTimeOffset now) =>
+        WindowOrCredits(PlanWindow("SEMAINE", w, now, weekly: true), w, credits, now);
+
+    private KeyView WindowOrCredits(KeyView plain, RateWindow? w, UsageCredits? credits, DateTimeOffset now)
     {
-        var plain = PlanWindow("SESSION", w, now, weekly: false);
         if (w is null || w.HasReset(now) || w.UsedPercent < 100 || credits is not { Enabled: true } c) return plain;
 
         var stale = now - c.ObservedAt > StaleAfter;
@@ -244,6 +322,7 @@ public sealed class KeyViewBuilder
             Main = (stale ? "~" : "") + Money(amount, c.Currency),
             MainMoney = true,
             Sub = plain.Sub, // « → 18:43 » : retour au forfait
+            Pace = null,
         };
 
         if (c.MonthlyLimit is not null)

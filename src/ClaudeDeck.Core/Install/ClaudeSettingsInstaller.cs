@@ -34,9 +34,18 @@ public sealed class ClaudeSettingsInstaller
         "SessionStart", "SessionEnd", "UserPromptSubmit",
         "PreToolUse", "PostToolUse", "PostToolUseFailure",
         "PermissionRequest", "PermissionDenied", "Notification",
-        "Stop", "StopFailure", "SubagentStart", "SubagentStop",
+        "Stop", "StopFailure", "Interrupt", "SubagentStart", "SubagentStop",
         "PreCompact", "PostCompact", "PostModelSwitch",
     ];
+
+    /// <summary>
+    /// Événements pour lesquels Claude Code ignore les hooks « http » : ils passent par <c>claude-deck.exe hook</c>,
+    /// qui transmet le même JSON au daemon.
+    /// </summary>
+    private static readonly HashSet<string> CommandOnlyEvents = ["SessionStart"];
+
+    /// <summary>En-tête par lequel <c>claude-deck.exe hook</c> désigne le processus Claude Code qui l'a lancé.</summary>
+    public const string ClientPidHeader = "X-ClaudeDeck-Client-Pid";
 
     private readonly string _settingsPath;
 
@@ -48,8 +57,9 @@ public sealed class ClaudeSettingsInstaller
 
     public static string HookUrl(int port) => $"http://127.0.0.1:{port}{HookPath}";
 
+    /// <param name="executable">Chemin de <c>claude-deck.exe</c>, pour les événements sans hook « http ».</param>
     /// <param name="statusLineCommand">Commande qui lance <c>claude-deck.exe statusline</c>, ou null pour ne pas toucher à la status line.</param>
-    public Result Install(DeckConfig config, string? statusLineCommand, out string? previousStatusLineJson)
+    public Result Install(DeckConfig config, string executable, string? statusLineCommand, out string? previousStatusLineJson)
     {
         var notes = new List<string>();
         var root = Load();
@@ -71,19 +81,25 @@ public sealed class ClaudeSettingsInstaller
                 hooks[evt] = list;
             }
             RemoveOurs(list);
-            list.Add(new JsonObject
-            {
-                ["hooks"] = new JsonArray
+            var hook = CommandOnlyEvents.Contains(evt)
+                ? new JsonObject
                 {
-                    new JsonObject
-                    {
-                        ["type"] = "http",
-                        ["url"] = HookUrl(config.Port),
-                        ["timeout"] = 3,
-                        ["headers"] = new JsonObject { [TokenHeader] = config.Token },
-                    },
-                },
-            });
+                    // Forme « args » : lancé sans shell, donc sans souci d'espaces dans le chemin. « async » : ne retarde
+                    // pas le démarrage de Claude Code.
+                    ["type"] = "command",
+                    ["command"] = executable,
+                    ["args"] = new JsonArray(JsonValue.Create(HookArgument)),
+                    ["async"] = true,
+                    ["timeout"] = 5,
+                }
+                : new JsonObject
+                {
+                    ["type"] = "http",
+                    ["url"] = HookUrl(config.Port),
+                    ["timeout"] = 3,
+                    ["headers"] = new JsonObject { [TokenHeader] = config.Token },
+                };
+            list.Add(new JsonObject { ["hooks"] = new JsonArray { hook } });
         }
 
         if (statusLineCommand is not null)
@@ -94,11 +110,11 @@ public sealed class ClaudeSettingsInstaller
                 previousStatusLineJson = sl.ToJsonString();
                 notes.Add("Status line existante conservée : elle sera exécutée par ClaudeDeck et son texte affiché tel quel.");
             }
-            root["statusLine"] = new JsonObject
-            {
-                ["type"] = "command",
-                ["command"] = statusLineCommand,
-            };
+            // Les autres options (padding, refreshInterval, hideVimModeIndicator…) restent celles de l'utilisateur.
+            var updated = existing is JsonObject kept ? (JsonObject)kept.DeepClone() : new JsonObject();
+            updated["type"] = "command";
+            updated["command"] = statusLineCommand;
+            root["statusLine"] = updated;
         }
 
         if (root["disableAllHooks"]?.GetValueKind() == JsonValueKind.True)
@@ -150,7 +166,7 @@ public sealed class ClaudeSettingsInstaller
             if (!File.Exists(_settingsPath)) return [];
             var root = Load();
             if (root["hooks"] is not JsonObject hooks || !hooks.Any(kv => kv.Value is JsonArray a && a.Any(IsOurEntry))) return [];
-            return HookEvents.Where(e => hooks[e] is not JsonArray arr || !arr.Any(IsOurEntry)).ToList();
+            return HookEvents.Where(e => hooks[e] is not JsonArray arr || !arr.Any(x => IsOurEntry(x) && IsRightType(x, e))).ToList();
         }
         catch
         {
@@ -174,6 +190,54 @@ public sealed class ClaudeSettingsInstaller
         }
     }
 
+    /// <summary>
+    /// Les hooks installés portent-ils le jeton et le port de cette configuration ? Faux s'ils seraient refusés par le
+    /// daemon (configuration recréée ou modifiée depuis l'installation). Vrai si l'intégration est absente.
+    /// </summary>
+    public bool MatchesConfig(DeckConfig config)
+    {
+        try
+        {
+            if (!File.Exists(_settingsPath) || Load()["hooks"] is not JsonObject hooks) return true;
+            return hooks.Select(kv => kv.Value).OfType<JsonArray>().SelectMany(a => a).OfType<JsonObject>()
+                .Select(e => e["hooks"]).OfType<JsonArray>().SelectMany(a => a).OfType<JsonObject>()
+                .Where(h => h["headers"] is JsonObject x && x.ContainsKey(TokenHeader))
+                .All(h => h["headers"]![TokenHeader]?.ToString() == config.Token && h["url"]?.ToString() == HookUrl(config.Port));
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    /// <summary>Exécutable désigné par le hook « command » de ClaudeDeck, ou null.</summary>
+    public string? InstalledExecutable()
+    {
+        try
+        {
+            if (!File.Exists(_settingsPath) || Load()["hooks"] is not JsonObject hooks) return null;
+            return hooks.Select(kv => kv.Value).OfType<JsonArray>().SelectMany(a => a).OfType<JsonObject>()
+                .Select(e => e["hooks"]).OfType<JsonArray>().SelectMany(a => a)
+                .Where(IsOurCommand).Select(h => h!["command"]!.GetValue<string>()).FirstOrDefault();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private const string HookArgument = "hook";
+
+    private static bool IsOurCommand(JsonNode? hook) =>
+        hook is JsonObject h && h["command"]?.GetValueKind() == JsonValueKind.String &&
+        h["command"]!.GetValue<string>().Contains("claude-deck", StringComparison.OrdinalIgnoreCase) &&
+        h["args"] is JsonArray { Count: 1 } args && args[0]?.GetValueKind() == JsonValueKind.String &&
+        args[0]!.GetValue<string>() == HookArgument;
+
+    /// <summary>Un hook « http » installé par une version précédente sur un événement qui l'ignore est à refaire.</summary>
+    private static bool IsRightType(JsonNode? entry, string evt) =>
+        !CommandOnlyEvents.Contains(evt) || ((JsonArray)entry!["hooks"]!).Any(IsOurCommand);
+
     private static void RemoveOurs(JsonArray list)
     {
         for (var i = list.Count - 1; i >= 0; i--)
@@ -182,10 +246,10 @@ public sealed class ClaudeSettingsInstaller
         }
     }
 
-    /// <summary>Une entrée est à nous si l'un de ses hooks porte l'en-tête de jeton ClaudeDeck.</summary>
+    /// <summary>Une entrée est à nous si l'un de ses hooks porte l'en-tête de jeton ClaudeDeck, ou lance <c>claude-deck hook</c>.</summary>
     private static bool IsOurEntry(JsonNode? entry) =>
         entry is JsonObject o && o["hooks"] is JsonArray hs &&
-        hs.Any(h => h is JsonObject ho && ho["headers"] is JsonObject headers && headers.ContainsKey(TokenHeader));
+        hs.Any(h => IsOurCommand(h) || h is JsonObject ho && ho["headers"] is JsonObject headers && headers.ContainsKey(TokenHeader));
 
     private static bool IsOurStatusLine(JsonObject sl) =>
         sl["command"]?.GetValueKind() == JsonValueKind.String &&

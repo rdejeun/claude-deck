@@ -87,16 +87,33 @@ public sealed class PlanUsageStore
     /// depuis claude.ai). La status line continue d'envoyer ses anciennes valeurs jusqu'à la réponse suivante de Claude :
     /// on les ignore pour ne pas revenir à 100 %.
     /// </summary>
-    private DateTimeOffset? _staleFive, _staleWeek;
+    private StaleWindow? _staleFive, _staleWeek;
 
-    private static bool Merge(ref RateWindow? current, RateWindow? incoming, ref DateTimeOffset? staleWindow)
+    /// <param name="FromPercent">
+    /// Null : toute la fenêtre est révolue. Sinon, la fenêtre a gardé son heure de fin mais son compteur est reparti de
+    /// zéro : seules les valeurs d'au moins ce niveau sont périmées.
+    /// </param>
+    private sealed record StaleWindow(DateTimeOffset ResetsAt, double? FromPercent);
+
+    /// <summary>Les deux sources n'arrondissent pas l'heure de fin de la même façon (14:59:59,94 et 15:00:00).</summary>
+    private static readonly TimeSpan SameWindowTolerance = TimeSpan.FromMinutes(2);
+
+    private static bool SameWindow(DateTimeOffset? a, DateTimeOffset b) => a is { } x && (x - b).Duration() <= SameWindowTolerance;
+
+    /// <summary>Baisse, dans une même fenêtre, qui ne peut pas être un simple décalage entre les deux sources.</summary>
+    private const double ResetDrop = 10;
+
+    private static bool Merge(ref RateWindow? current, RateWindow? incoming, ref StaleWindow? staleWindow)
     {
         if (incoming is null) return false;
         if (current is not null && incoming.ObservedAt < current.ObservedAt) return false;
-        if (incoming.Source == "statusline" && staleWindow is { } stale && incoming.ResetsAt == stale) return false;
-        if (incoming.Source == "oauth" && current is { Source: "statusline" } cur && cur.ResetsAt is { } curReset &&
-            (incoming.ResetsAt != curReset || incoming.UsedPercent < cur.UsedPercent - 1))
-            staleWindow = curReset;
+        if (incoming.Source == "statusline" && staleWindow is { } stale && SameWindow(incoming.ResetsAt, stale.ResetsAt) &&
+            (stale.FromPercent is null || incoming.UsedPercent >= stale.FromPercent)) return false;
+        if (incoming.Source == "oauth" && current is { Source: "statusline", ResetsAt: { } curReset } cur)
+        {
+            if (!SameWindow(incoming.ResetsAt, curReset)) staleWindow = new StaleWindow(curReset, null);
+            else if (incoming.UsedPercent < cur.UsedPercent - ResetDrop) staleWindow = new StaleWindow(curReset, cur.UsedPercent - 1);
+        }
         // Même à valeur égale, l'observation est plus récente : l'indicateur d'ancienneté change.
         current = incoming;
         return true;

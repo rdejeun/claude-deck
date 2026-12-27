@@ -10,6 +10,12 @@ public interface IPlatformServices
     /// <summary>Identifie le processus à l'origine d'une connexion TCP locale (le processus Claude Code qui envoie le hook).</summary>
     ClientProcess? ResolveClient(IPEndPoint remote, int serverPort);
 
+    /// <summary>Décrit un processus connu par son identifiant.</summary>
+    ClientProcess? ProcessById(int pid);
+
+    /// <summary>Sortie de <c>claude agents --json</c>, avec l'exécutable de ce client, ou null si c'est impossible.</summary>
+    string? ListClaudeSessions(ClientProcess client);
+
     /// <summary>Le processus client existe-t-il toujours ? (null = inconnu, on ne supprime pas la session).</summary>
     bool IsAlive(ClientProcess client);
 
@@ -40,6 +46,8 @@ public sealed class NullPlatform : IPlatformServices
     public NullPlatform(string configDirectory) => Secrets = new FileSecretStore(configDirectory, protect: null, unprotect: null);
 
     public ClientProcess? ResolveClient(IPEndPoint remote, int serverPort) => null;
+    public ClientProcess? ProcessById(int pid) => new(pid, null, null);
+    public string? ListClaudeSessions(ClientProcess client) => null;
     public bool IsAlive(ClientProcess client) => true;
     public bool FocusSession(SessionSnapshot session)
     {

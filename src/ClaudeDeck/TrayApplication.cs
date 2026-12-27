@@ -78,6 +78,13 @@ internal sealed class TrayApplication : ApplicationContext
                 "Menu de l'icône → « Installer l'intégration Claude Code » pour la mettre à jour.",
                 ToolTipIcon.Warning);
         }
+        else if (_installer.IntegrationOutdated())
+        {
+            _tray.ShowBalloonTip(10000, "ClaudeDeck",
+                "Les hooks installés dans Claude Code ne correspondent plus à la configuration (jeton ou port) : ils sont refusés. " +
+                "Menu de l'icône → « Installer l'intégration Claude Code ».",
+                ToolTipIcon.Warning);
+        }
         else if (_installer.MissingHookEvents() is { Count: > 0 } missing)
         {
             _tray.ShowBalloonTip(10000, "ClaudeDeck",

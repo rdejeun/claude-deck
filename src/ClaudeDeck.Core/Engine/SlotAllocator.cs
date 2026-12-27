@@ -5,8 +5,8 @@ namespace ClaudeDeck.Core.Engine;
 /// <summary>
 /// Répartit les sessions sur les N touches de la ligne du haut.
 /// Priorité : en attente &gt; erreur &gt; travaille/compaction &gt; terminé &gt; au repos, puis activité la plus récente.
-/// Les affectations sont « collantes » : une session déjà affichée garde sa touche tant qu'elle reste dans la sélection,
-/// pour éviter que les touches ne se réordonnent en permanence.
+/// Les affectations sont « collantes » : une session déjà affichée ne cède sa touche qu'à une session strictement
+/// prioritaire. Sinon, dès quatre sessions au travail, les touches changeraient à chaque outil lancé.
 /// </summary>
 public sealed class SlotAllocator
 {
@@ -33,6 +33,7 @@ public sealed class SlotAllocator
     {
         var desired = sessions
             .OrderBy(s => Priority(s.State))
+            .ThenByDescending(s => _slots.Contains(s.Id))
             .ThenByDescending(s => s.LastEventAt)
             .ThenBy(s => s.Id, StringComparer.Ordinal)
             .Take(_slots.Length)

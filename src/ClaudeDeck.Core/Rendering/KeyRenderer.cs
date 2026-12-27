@@ -136,6 +136,12 @@ public sealed class KeyRenderer : IDisposable
             using var p = Fill(v.BarColor);
             c.DrawRoundRect(filled, 3.5f, 3.5f, p);
         }
+        if (v.Pace is { } pace)
+        {
+            using var p = Fill(v.Foreground);
+            var x = Math.Clamp(rect.Left + rect.Width * (float)pace, rect.Left + 1, rect.Right - 1);
+            c.DrawRect(x - 1, rect.Top - 2, 2, rect.Height + 4, p);
+        }
 
         if (v.Sub is { } sub) DrawText(c, sub, _semi, 11f, 8f, 3f, 77f, 72f, v.Muted, SKTextAlign.Center);
     }
@@ -356,6 +362,11 @@ public sealed class KeyRenderer : IDisposable
                 }
                 break;
             }
+            case KeyIcon.Clock:
+                c.DrawCircle(cx, cy, r, stroke);
+                c.DrawLine(cx, cy, cx, cy - r * 0.55f, stroke);
+                c.DrawLine(cx, cy, cx + r * 0.42f, cy + r * 0.2f, stroke);
+                break;
             case KeyIcon.Cross:
             {
                 c.DrawCircle(cx, cy, r, stroke);

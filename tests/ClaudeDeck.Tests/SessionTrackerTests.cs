@@ -247,6 +247,7 @@ public class SessionTrackerTests
         t.HandleHook(J.Hook("done", "Stop"));
         t.HandleHook(J.Hook("dead", "SessionStart"), new ClientProcess(1234, null, "claude"));
         t.HandleHook(J.Hook("waiting", "PermissionRequest", new { tool_name = "Bash" }));
+        t.HandleHook(J.Hook("waiting", "Notification", new { notification_type = "permission_prompt" }));
 
         _time.Advance(TimeSpan.FromMinutes(31));
         t.Sweep(c => c.Pid != 1234);
@@ -332,7 +333,7 @@ public class TranscriptModelTests
             t.RefreshFromTranscripts(TranscriptModelReader.Read);
             var s = t.Snapshot()[0];
             Assert.Equal("Opus 5.5", s.Model);
-            Assert.Equal(25.001, s.ContextUsedPercent!.Value, 3); // fenêtre supposée de 200 000
+            Assert.Equal(12.5005, s.ContextUsedPercent!.Value, 3); // compaction supposée vers 400 000
             Assert.True(s.ContextEstimated);
 
             // Une status line a révélé une fenêtre de 1 M pour ce modèle : plus d'estimation.
@@ -343,7 +344,7 @@ public class TranscriptModelTests
             time.Advance(TimeSpan.FromSeconds(5));
             t.RefreshFromTranscripts(TranscriptModelReader.Read);
             s = t.Snapshot().Single(x => x.Id == "a");
-            Assert.Equal(5.0002, s.ContextUsedPercent!.Value, 3);
+            Assert.Equal(12.5005, s.ContextUsedPercent!.Value, 3);
             Assert.False(s.ContextEstimated);
         }
         finally

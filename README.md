@@ -18,18 +18,20 @@ Moniteur d'activité **Claude Code** sur **Stream Deck Mini** (6 touches), pour 
 
 **Ligne du haut — jusqu'à 3 sessions Claude Code locales** (CLI dans Windows Terminal ou VS Code, extension VS Code).
 Priorité automatique : *en attente* > *erreur* > *travaille* > *terminé* > *au repos*, puis la plus récente.
-Une session garde sa touche tant qu'elle reste affichée ; la pastille « +N » signale les sessions masquées
-(orange si l'une d'elles attend une action).
+Une session garde sa touche tant qu'aucune session plus prioritaire n'en a besoin ; la pastille « +N » signale les
+sessions masquées (bleue si l'une d'elles attend une action). Le nom affiché est celui du dossier ; si plusieurs
+conversations partagent le même dossier, c'est leur **titre** (lu avec `claude agents --json`).
 
 | État | Couleur | Déclencheur (hooks Claude Code) |
 |---|---|---|
-| Au repos | gris, invite « > », modèle et remplissage du contexte (« ≈ » si estimé) | `SessionStart`, Échap (`Notification` idle) |
+| Au repos | gris, invite « > », modèle et remplissage du contexte (« ≈ » si estimé) | `SessionStart`, `Interrupt` (Échap, bouton d'arrêt), rappel d'inactivité |
 | Travaille | orange très sombre, astérisque animé (2 s, déphasé d'une touche à l'autre), modèle (« Opus 5.5 ») et chrono du tour (`mm:ss` ou `h:mm:ss`, chiffres à largeur fixe) | `UserPromptSubmit`, `PreToolUse`, `PostToolUse` |
 | **Autoriser / Question** | **bleu**, clignotant pendant 10 s puis fixe, icône seule (triangle ou « ? ») ; en bas, l'outil concerné ou le titre de la question (`header` d'AskUserQuestion) | `PermissionRequest`, `Notification` (permission, elicitation), `AskUserQuestion` |
-| Tâche de fond | couleurs du travail, roue crantée en lignes, lente, « Shell », chrono qui continue : Claude a fini, une commande lancée en arrière-plan tourne encore | `Stop` avec une tâche `shell` dans `background_tasks` |
+| Tâche de fond | couleurs du travail, roue crantée en lignes, lente, commande en cours (« npm run dev »), chrono qui continue : Claude a fini, une commande lancée en arrière-plan tourne encore | `Stop` avec une tâche `shell` dans `background_tasks` |
 | Terminé | vert, coche seule, « il y a 3 min » | `Stop` |
 | Compaction | violet, entonnoir animé qui se remplit (1,6 s), durée `mm:ss` ; masquée pour une session au repos | `PreCompact` → fin de compaction |
-| Erreur API | rouge | `StopFailure` |
+| Limite atteinte | ambre, cadran, heure de retour si une limite du forfait est épuisée | `StopFailure` (`rate_limit`) |
+| Erreur | rouge, croix, cause en un mot (« Serveur », « Connexion », « Paiement »…) | `StopFailure` |
 
 **Appui sur une session** : met au premier plan la fenêtre qui l'héberge (VS Code — la bonne fenêtre si plusieurs —
 ou Windows Terminal) et acquitte l'état « terminé ».
@@ -38,13 +40,15 @@ ou Windows Terminal) et acquitte l'état « terminé ».
 
 1. **Session** (fenêtre de 5 h) du forfait Pro/Max : % consommé et heure de réinitialisation.
    Couleur de la jauge : bleu jusqu'à 90 %, orange jusqu'à 95 %, rouge au-delà.
+   Le **trait blanc** marque le temps écoulé dans la fenêtre : si la barre le dépasse, vous consommez trop vite pour
+   tenir jusqu'à la réinitialisation.
    Session épuisée (100 %) avec les **crédits d'utilisation** activés : la tuile affiche le **solde de crédits**
    prépayés (dans la devise du compte) au lieu de 100 %. La jauge montre la part du plafond de dépense mensuel ; sans
    plafond, elle est remplacée par « ⚠ RECHARGE AUTO » si la recharge automatique est activée, sinon elle reste pleine
    en rouge jusqu'à la réinitialisation de la session. Pendant ce temps, ClaudeDeck interroge la source OAuth chaque
    minute, ce qui fait aussi apparaître rapidement une réinitialisation (y compris « Réinitialiser gratuitement » sur
    claude.ai). Un appui sur la tuile force la mise à jour.
-2. **Semaine** : % consommé et jour + heure de réinitialisation.
+2. **Semaine** : % consommé et jour + heure de réinitialisation ; même affichage des crédits quand elle est épuisée.
 3. **Logo** (par défaut) : le logo de Claude (`assets/logo/default-logo.png`, marque d'Anthropic, non couvert par la
    licence MIT), ou votre propre image (réglage « Image du logo », PNG/JPG redimensionné automatiquement).
    **Appui : ouvre [claude.ai/new](https://claude.ai/new)** dans le navigateur par défaut (nouvel onglet ; option
@@ -53,7 +57,7 @@ ou Windows Terminal) et acquitte l'état « terminé ».
    Console **d'organisation** (voir plus bas).
 
 Appuyer sur une jauge force un rafraîchissement. L'écran baisse en veille après 15 min sans activité
-(jamais si une session travaille ou attend), et s'éteint quand Windows est verrouillé.
+(jamais si une session travaille ou attend, ni pendant les 2 premières heures d'une tâche de fond), et s'éteint quand Windows est verrouillé.
 
 ## Installation
 
@@ -71,7 +75,8 @@ Ou compilez-le vous-même (voir [Antivirus](#antivirus-et-smartscreen)).
 2. **Quittez le logiciel Stream Deck d'Elgato** s'il est installé (et désactivez son démarrage automatique) :
    il se disputerait l'écran. ClaudeDeck vous prévient s'il le détecte.
 3. Clic droit sur l'icône ClaudeDeck (zone de notification) → **Installer l'intégration Claude Code** : ajoute dans
-   `%USERPROFILE%\.claude\settings.json` des hooks de type `http` vers `http://127.0.0.1:47777/hook` et une status line
+   `%USERPROFILE%\.claude\settings.json` des hooks de type `http` vers `http://127.0.0.1:47777/hook`, un hook
+   `claude-deck.exe hook` pour `SessionStart` (qui n'accepte pas le type `http`) et une status line
    `claude-deck.exe statusline` (sauvegarde horodatée du fichier avant écriture ; vos hooks existants sont conservés,
    et votre status line existante continue de s'afficher).
 4. Optionnel : menu → **Démarrer avec Windows** (clé `Run` de HKCU, sans droits administrateur).
@@ -130,10 +135,10 @@ Les pourcentages 5 h / semaine viennent du champ officiel `rate_limits` que Clau
 (Pro/Max uniquement, après la première réponse de la session). Conséquences :
 
 - ils sont mis à jour **quand une session CLI tourne** ; sinon la dernière valeur reste affichée, puis grisée (`~`) après 30 min ;
-- **l'extension VS Code n'exécute pas de status line** : si vous n'utilisez qu'elle, activez dans les réglages
-  « Source OAuth non documentée ». ClaudeDeck interroge alors toutes les 5 min l'endpoint `/api/oauth/usage` qu'utilise
+- **l'extension VS Code n'exécute pas de status line** : la « Source OAuth non documentée » prend alors le relais
+  (active par défaut, désactivable dans les réglages). ClaudeDeck interroge toutes les 5 min l'endpoint `/api/oauth/usage` qu'utilise
   la commande `/usage`, avec le jeton de `~/.claude/.credentials.json` (lecture seule, jamais rafraîchi par ClaudeDeck).
-  Cet endpoint n'est **pas documenté** : il peut changer ou disparaître sans préavis. Désactivé par défaut.
+  Cet endpoint n'est **pas documenté** : il peut changer ou disparaître sans préavis.
 
 ## Sécurité
 
@@ -144,6 +149,8 @@ Les pourcentages 5 h / semaine viennent du champ officiel `rate_limits` que Clau
 
 ## Limites connues (v1)
 
+- Claude Code ne signale pas qu'une permission a été **accordée** : sans rappel de sa part, ClaudeDeck considère au bout
+  de 8 s qu'elle l'a été. Si vous répondez plus tard, la touche reste bleue jusqu'à la fin de l'outil.
 - Sessions **claude.ai/code (cloud)** non suivies.
 - Windows Terminal : le focus amène la bonne fenêtre, pas le bon onglet.
 - Console Windows « classique » (conhost) : le focus peut ne pas trouver la fenêtre.

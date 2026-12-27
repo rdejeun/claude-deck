@@ -176,11 +176,57 @@ public sealed class DeckController : IDisposable
             });
             // Modèle réellement utilisé, lu dans le transcript (l'extension VS Code n'a pas de status line).
             _sessions.RefreshFromTranscripts(TranscriptModelReader.Read);
+            RefreshTitles();
         }
         catch (Exception ex)
         {
             Log.Error("Maintenance des sessions", ex);
         }
+    }
+
+    private int _listing;
+    private string _lastTwins = "";
+    private DateTimeOffset _nextListing = DateTimeOffset.MinValue;
+
+    /// <summary>
+    /// Plusieurs conversations dans un même dossier : demande leurs titres à <c>claude agents --json</c>, dès que ces
+    /// conversations changent puis chaque minute. Hors de ce cas, aucun programme n'est lancé.
+    /// </summary>
+    private void RefreshTitles()
+    {
+        var twins = _sessions.Snapshot().GroupBy(s => s.DisplayName, StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Count() > 1).SelectMany(g => g).ToList();
+        var client = twins.Select(s => s.Client).FirstOrDefault(c => c is not null);
+        if (client is null) return;
+
+        var now = _time.GetUtcNow();
+        var key = string.Join(',', twins.Select(s => s.Id).Order(StringComparer.Ordinal));
+        if (key == _lastTwins && now < _nextListing) return;
+        if (Interlocked.Exchange(ref _listing, 1) == 1) return;
+        var changed = key != _lastTwins;
+        _lastTwins = key;
+        _nextListing = now + TimeSpan.FromMinutes(1);
+        Task.Run(() =>
+        {
+            try
+            {
+                var running = RunningSession.Parse(_platform.ListClaudeSessions(client));
+                if (running is not null) _sessions.ApplyRunningSessions(running);
+                if (!changed) return;
+                Log.Info(running is null
+                    ? "« claude agents --json » indisponible : les conversations d'un même dossier gardent le même nom"
+                    : $"claude agents : {running.Count} session(s) ; même dossier : " + string.Join(", ", twins.Select(t =>
+                        $"{t.Id}={(running.FirstOrDefault(r => r.SessionId == t.Id) is { } r ? r.Title is null ? "sans titre" : "titrée" : "absente")}")));
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"claude agents --json : {ex.Message}");
+            }
+            finally
+            {
+                Volatile.Write(ref _listing, 0);
+            }
+        });
     }
 
     private void Tick()
@@ -234,6 +280,9 @@ public sealed class DeckController : IDisposable
             return views;
         }
 
+        var plan = _plan.Snapshot();
+        _builder.TrackLimits(plan, now);
+
         var alloc = _slots.Allocate(_sessions.Snapshot());
         lock (_gate)
         {
@@ -249,9 +298,8 @@ public sealed class DeckController : IDisposable
                 last ? alloc.HiddenCount : 0, last ? alloc.HiddenWaiting : 0, phaseOffsetMs: i * cycle / SessionSlots);
         }
 
-        var plan = _plan.Snapshot();
         views[KeyFiveHour] = _builder.SessionWindow(plan.FiveHour, plan.Credits, now);
-        views[KeySevenDay] = _builder.PlanWindow("SEMAINE", plan.SevenDay, now, weekly: true);
+        views[KeySevenDay] = _builder.WeekWindow(plan.SevenDay, plan.Credits, now);
         views[KeyBottomRight] = cfg.Display.BottomRightKey == BottomRightKeys.Api && _usage is not null
             ? _builder.Api(_usage.Api, cfg.Api.LowBalanceUsd, now)
             : KeyViewBuilder.Logo(_logos.Get(cfg.Display.LogoImagePath));
@@ -260,10 +308,17 @@ public sealed class DeckController : IDisposable
 
     private bool AnyUrgent()
     {
+        var now = _time.GetUtcNow();
         foreach (var s in _sessions.Snapshot())
+        {
             if (s.State is SessionState.Waiting or SessionState.Working or SessionState.Compacting) return true;
+            // Un serveur de développement oublié ne doit pas garder l'écran allumé indéfiniment.
+            if (s.State == SessionState.BackgroundTask && now - s.StateSince < MaxAwakeForBackgroundTask) return true;
+        }
         return false;
     }
+
+    private static readonly TimeSpan MaxAwakeForBackgroundTask = TimeSpan.FromHours(2);
 
     private bool IsDimmed(DateTimeOffset now)
     {

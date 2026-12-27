@@ -63,6 +63,29 @@ public sealed class ServerTests : IDisposable
     }
 
     [Fact]
+    public async Task Relayed_hook_names_the_client_process()
+    {
+        var req = Post("/hook", """{"session_id":"s1","hook_event_name":"SessionStart","cwd":"/w/projet"}""");
+        req.Headers.Add(ClaudeSettingsInstaller.ClientPidHeader, "4321");
+        await _http.SendAsync(req);
+        Assert.Equal(4321, _host.Sessions.Snapshot()[0].Client!.Pid);
+
+        // Parent inconnu : pas de processus, plutôt que celui du relais.
+        req = Post("/hook", """{"session_id":"s2","hook_event_name":"SessionStart","cwd":"/w/autre"}""");
+        req.Headers.Add(ClaudeSettingsInstaller.ClientPidHeader, "0");
+        await _http.SendAsync(req);
+        Assert.Null(_host.Sessions.Snapshot().Single(s => s.Id == "s2").Client);
+    }
+
+    [Fact]
+    public async Task Pages_cannot_be_framed()
+    {
+        var r = await _http.GetAsync($"http://127.0.0.1:{_port}/");
+        Assert.Equal("DENY", Assert.Single(r.Headers.GetValues("X-Frame-Options")));
+        Assert.Contains("frame-ancestors 'none'", Assert.Single(r.Headers.GetValues("Content-Security-Policy")));
+    }
+
+    [Fact]
     public async Task Hook_without_token_is_rejected()
     {
         var r = await _http.SendAsync(Post("/hook", """{"session_id":"s1","hook_event_name":"Stop"}""", token: null));

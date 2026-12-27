@@ -9,6 +9,7 @@ namespace ClaudeDeck.App;
 /// <list type="bullet">
 /// <item><c>claude-deck.exe</c> — démarre le daemon (icône dans la zone de notification).</item>
 /// <item><c>claude-deck.exe statusline</c> — appelé par Claude Code (status line).</item>
+/// <item><c>claude-deck.exe hook</c> — appelé par Claude Code pour les événements sans hook « http » (SessionStart).</item>
 /// <item><c>claude-deck.exe install</c> / <c>uninstall</c> — intégration Claude Code en ligne de commande.</item>
 /// </list>
 /// </summary>
@@ -24,6 +25,8 @@ internal static class Program
         {
             case "statusline":
                 return StatusLineCommand.Run();
+            case "hook":
+                return HookCommand.Run();
             case "install":
             case "uninstall":
                 return RunCli(command);

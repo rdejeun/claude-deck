@@ -42,14 +42,29 @@ public sealed class Session
     public string Id { get; }
     public DateTimeOffset CreatedAt { get; }
 
+    /// <summary>Premier dossier de travail connu de l'agent principal (figé : « cwd » suit ensuite les cd de Claude).</summary>
     public string? Cwd { get; set; }
+    /// <summary><see cref="Cwd"/> vient d'un sous-agent, faute de mieux : à remplacer dès que possible.</summary>
+    public bool CwdProvisional { get; set; }
     public string? ProjectDir { get; set; }
+    /// <summary>Nom donné par l'utilisateur (/rename, --name).</summary>
     public string? SessionName { get; set; }
+    /// <summary>Titre généré, lu dans <c>claude agents --json</c>.</summary>
+    public string? GeneratedTitle { get; set; }
     public string? Model { get; set; }
 
     public SessionState State { get; set; } = SessionState.Idle;
     public DateTimeOffset StateSince { get; set; }
     public WaitReason WaitReason { get; set; }
+
+    /// <summary>Demandes en attente de l'utilisateur ; la première est affichée.</summary>
+    public List<PendingWait> Waits { get; } = [];
+    /// <summary>Permission considérée comme accordée faute de rappel ; rétablie si le rappel arrive finalement.</summary>
+    public PendingWait? ExpiredWait { get; set; }
+    /// <summary>Le tour a été interrompu : les fins d'outils encore en vol ne doivent pas ranimer la session.</summary>
+    public bool Interrupted { get; set; }
+    /// <summary>Type d'erreur de StopFailure (« rate_limit », « server_error »…).</summary>
+    public string? ErrorKind { get; set; }
 
     /// <summary>Outil en cours d'exécution (PreToolUse sans PostToolUse).</summary>
     public string? CurrentTool { get; set; }
@@ -77,9 +92,15 @@ public sealed class Session
 
     /// <summary>Commandes shell d'arrière-plan en cours d'après la dernière liste « background_tasks ».</summary>
     public int BackgroundShells { get; set; }
+    /// <summary>Ligne de commande de la première d'entre elles.</summary>
+    public string? ShellCommand { get; set; }
 
     public int ActiveSubagents => Math.Max(RunningAgentIds.Count, BackgroundAgents);
     public double? ContextUsedPercent { get; set; }
+    /// <summary>Taille de la fenêtre du modèle annoncée par les hooks (Claude Code ≥ 2.1.345).</summary>
+    public long? ContextWindowSize { get; set; }
+    /// <summary>Le modèle vient d'un hook : plus à jour que la dernière réponse du transcript.</summary>
+    public bool ModelFromHook { get; set; }
     /// <summary>Le % de contexte est estimé (taille de fenêtre supposée) et non fourni par la status line.</summary>
     public bool ContextEstimated { get; set; }
     /// <summary>Dernière valeur de contexte fournie par la status line (prioritaire sur le transcript).</summary>
@@ -118,7 +139,7 @@ public sealed class Session
     public SessionSnapshot Snapshot() => new(
         Id, DisplayName, Cwd, SessionName, Model, State, StateSince, WaitReason, CurrentTool, LastTool,
         TurnStartedAt, LastTurnDuration, ActiveSubagents, ContextUsedPercent, CostUsd, LastEventAt, Client, ContextEstimated,
-        QuestionTitle);
+        QuestionTitle, SessionName ?? GeneratedTitle, ErrorKind, ShellCommand);
 }
 
 /// <summary>Copie immuable d'une session, partagée avec le rendu et l'API web.</summary>
@@ -141,4 +162,12 @@ public sealed record SessionSnapshot(
     DateTimeOffset LastEventAt,
     ClientProcess? Client,
     bool ContextEstimated = false,
-    string? QuestionTitle = null);
+    string? QuestionTitle = null,
+    string? Title = null,
+    string? ErrorKind = null,
+    string? ShellCommand = null,
+    string? TileName = null)
+{
+    /// <summary>Texte du haut de la touche : le dossier, ou le titre quand plusieurs conversations partagent ce dossier.</summary>
+    public string TileLabel => TileName ?? DisplayName;
+}

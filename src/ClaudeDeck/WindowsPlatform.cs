@@ -31,18 +31,55 @@ internal sealed class WindowsPlatform : IPlatformServices
     public ClientProcess? ResolveClient(IPEndPoint remote, int serverPort)
     {
         var pid = Native.FindTcpClientPid(remote.Port, serverPort);
-        if (pid is null) return null;
+        return pid is null ? null : ProcessById(pid.Value);
+    }
+
+    public ClientProcess? ProcessById(int pid)
+    {
         try
         {
-            using var p = Process.GetProcessById(pid.Value);
+            using var p = Process.GetProcessById(pid);
             DateTime? start = null;
             try { start = p.StartTime.ToUniversalTime(); } catch { /* accès refusé */ }
-            return new ClientProcess(pid.Value, start, p.ProcessName);
+            return new ClientProcess(pid, start, p.ProcessName);
         }
         catch
         {
-            return new ClientProcess(pid.Value, null, null);
+            return new ClientProcess(pid, null, null);
         }
+    }
+
+    public string? ListClaudeSessions(ClientProcess client)
+    {
+        if (!IsAlive(client)) return null;
+        using var source = Process.GetProcessById(client.Pid);
+        // L'extension VS Code embarque sa propre copie de Claude Code : on relance exactement le programme de la session.
+        var exe = source.MainModule?.FileName;
+        if (exe is null || !Path.GetFileName(exe).StartsWith("claude", StringComparison.OrdinalIgnoreCase)) return null;
+
+        var psi = new ProcessStartInfo(exe)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+            WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        };
+        psi.ArgumentList.Add("agents");
+        psi.ArgumentList.Add("--json");
+        using var p = Process.Start(psi);
+        if (p is null) return null;
+        p.StandardInput.Close();
+        var output = p.StandardOutput.ReadToEndAsync();
+        _ = p.StandardError.ReadToEndAsync();
+        if (!p.WaitForExit(10_000))
+        {
+            try { p.Kill(entireProcessTree: true); } catch { /* ignoré */ }
+            return null;
+        }
+        return p.ExitCode == 0 && output.Wait(1000) ? output.Result : null;
     }
 
     public bool IsAlive(ClientProcess client)
@@ -125,7 +162,11 @@ internal sealed class WindowsPlatform : IPlatformServices
         }
     }
 
-    public bool IsElgatoSoftwareRunning()
+    private readonly CachedValue<bool> _elgatoRunning = new(FindElgatoSoftware, TimeSpan.FromSeconds(15));
+
+    public bool IsElgatoSoftwareRunning() => _elgatoRunning.Value;
+
+    private static bool FindElgatoSoftware()
     {
         var procs = Process.GetProcessesByName("StreamDeck");
         foreach (var p in procs) p.Dispose();

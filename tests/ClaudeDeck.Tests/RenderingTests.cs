@@ -193,6 +193,8 @@ public class LogoKeyTests
     {
         public readonly List<(string Url, bool NewWindow)> Opened = [];
         public ClientProcess? ResolveClient(System.Net.IPEndPoint remote, int serverPort) => null;
+        public ClientProcess? ProcessById(int pid) => null;
+        public string? ListClaudeSessions(ClientProcess client) => null;
         public bool IsAlive(ClientProcess client) => true;
         public bool FocusSession(SessionSnapshot session) => false;
         public bool IsElgatoSoftwareRunning() => false;

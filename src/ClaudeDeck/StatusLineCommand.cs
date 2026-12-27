@@ -24,15 +24,7 @@ internal static class StatusLineCommand
             input = reader.ReadToEnd();
         }
 
-        DeckConfig cfg;
-        try
-        {
-            cfg = new ConfigStore(ConfigStore.DefaultDirectory()).Current;
-        }
-        catch
-        {
-            cfg = new DeckConfig();
-        }
+        var cfg = ConfigStore.ReadOnly(ConfigStore.DefaultDirectory()) ?? new DeckConfig();
 
         var daemonText = PostToDaemon(cfg, input);
 
@@ -137,7 +129,7 @@ internal static class StatusLineCommand
         }
     }
 
-    private static string? FindGitBash()
+    internal static string? FindGitBash()
     {
         var env = Environment.GetEnvironmentVariable("CLAUDE_CODE_GIT_BASH_PATH");
         if (!string.IsNullOrWhiteSpace(env) && File.Exists(env)) return env;

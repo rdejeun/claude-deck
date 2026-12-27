@@ -23,6 +23,8 @@ public enum KeyIcon
     Spark,
     /// <summary>Roue crantée, tournée selon <see cref="KeyView.SpinnerPhase"/> (tâche de fond).</summary>
     Gear,
+    /// <summary>Cadran (limite du forfait atteinte, retour à une heure connue).</summary>
+    Clock,
 }
 
 /// <summary>
@@ -60,6 +62,9 @@ public sealed record KeyView
     /// <summary>Remplissage de la barre (0..1) : active la mise en page « jauge ».</summary>
     public double? Bar { get; init; }
     public Rgb BarColor { get; init; } = Rgb.Hex(0x22C55E);
+
+    /// <summary>Repère de rythme sur la barre : part écoulée de la fenêtre de temps (0..1).</summary>
+    public double? Pace { get; init; }
 
     /// <summary>Avertissement affiché à la place de la barre (ex. « RECHARGE AUTO »), précédé d'un triangle.</summary>
     public string? BarText { get; init; }

@@ -25,7 +25,14 @@ public sealed record HttpResponse(int Status, string ContentType, byte[] Body, I
     public static HttpResponse Empty(int status = 200) => new(status, "text/plain; charset=utf-8", []);
     public static HttpResponse Text(string text, int status = 200) => new(status, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes(text));
     public static HttpResponse Json(string json, int status = 200) => new(status, "application/json; charset=utf-8", Encoding.UTF8.GetBytes(json));
-    public static HttpResponse Html(string html) => new(200, "text/html; charset=utf-8", Encoding.UTF8.GetBytes(html));
+    /// <summary>Page de réglages : jamais affichable dans le cadre d'un autre site (détournement de clic).</summary>
+    public static HttpResponse Html(string html) => new(200, "text/html; charset=utf-8", Encoding.UTF8.GetBytes(html),
+        new Dictionary<string, string>
+        {
+            ["X-Frame-Options"] = "DENY",
+            ["Content-Security-Policy"] = "frame-ancestors 'none'",
+            ["Referrer-Policy"] = "no-referrer",
+        });
 }
 
 /// <summary>

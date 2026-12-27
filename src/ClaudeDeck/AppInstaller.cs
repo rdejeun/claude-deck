@@ -21,12 +21,22 @@ internal sealed class AppInstaller : IHostActions
     private readonly ConfigStore _config;
     private readonly ClaudeSettingsInstaller _settings = new();
 
-    public AppInstaller(ConfigStore config) => _config = config;
+    /// <summary>La page de réglages interroge l'état chaque seconde, l'aperçu dix fois par seconde : pas de relecture à chaque fois.</summary>
+    private readonly CachedValue<bool> _installed;
+
+    public AppInstaller(ConfigStore config)
+    {
+        _config = config;
+        _installed = new CachedValue<bool>(() => _settings.IsInstalled() && _settings.MatchesConfig(_config.Current), TimeSpan.FromSeconds(10));
+    }
 
     public static string CurrentExePath =>
         Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "claude-deck.exe");
 
-    public bool IntegrationInstalled => _settings.IsInstalled();
+    public bool IntegrationInstalled => _installed.Value;
+
+    /// <summary>Hooks installés avec un autre jeton ou un autre port : le daemon les refuse.</summary>
+    public bool IntegrationOutdated() => !_settings.MatchesConfig(_config.Current);
 
     /// <summary>Hooks ajoutés par une version plus récente de ClaudeDeck et pas encore installés.</summary>
     public IReadOnlyList<string> MissingHookEvents() => _settings.MissingEvents();
@@ -34,10 +44,12 @@ internal sealed class AppInstaller : IHostActions
     /// <summary>
     /// Commande de status line. Git Bash interprète les « \ » : on utilise des « / », et « ~ » quand c'est possible
     /// (il est développé après le découpage en mots, donc sans souci d'espaces dans le nom d'utilisateur).
+    /// Sans Git Bash, Claude Code passe par PowerShell, où un chemin entre guillemets doit être précédé de « &amp; ».
     /// </summary>
     public static string StatusLineCommand()
     {
         var exe = Path.GetFullPath(CurrentExePath);
+        if (App.StatusLineCommand.FindGitBash() is null) return $"& '{exe.Replace('\\', '/').Replace("'", "''")}' statusline";
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         if (exe.StartsWith(home + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
         {
@@ -52,8 +64,10 @@ internal sealed class AppInstaller : IHostActions
     {
         try
         {
+            _config.Reload();
             string? previous;
-            var result = _settings.Install(_config.Current, StatusLineCommand(), out previous);
+            var result = _settings.Install(_config.Current, CurrentExePath, StatusLineCommand(), out previous);
+            _installed.Invalidate();
             if (previous is not null)
             {
                 var chain = ReadCommand(previous);
@@ -83,12 +97,14 @@ internal sealed class AppInstaller : IHostActions
     {
         try
         {
+            _config.Reload();
             var result = _settings.Uninstall(_config.Current.StatusLine.OriginalStatusLineJson);
             _config.Update(c =>
             {
                 c.StatusLine.ChainCommand = null;
                 c.StatusLine.OriginalStatusLineJson = null;
             });
+            _installed.Invalidate();
             var msg = "Intégration retirée de settings.json.";
             foreach (var n in result.Notes) msg += " " + n;
             return msg;
@@ -122,6 +138,7 @@ internal sealed class AppInstaller : IHostActions
         try
         {
             if (!_settings.IsInstalled() || !File.Exists(_settings.SettingsPath)) return false;
+            if (_settings.InstalledExecutable() is { } hookExe && !hookExe.Equals(CurrentExePath, StringComparison.OrdinalIgnoreCase)) return true;
             var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(_settings.SettingsPath),
                 documentOptions: new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
             var cmd = root?["statusLine"]?["command"]?.GetValue<string>();
