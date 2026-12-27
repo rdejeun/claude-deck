@@ -73,23 +73,24 @@ internal sealed class TrayApplication : ApplicationContext
 
         if (_installer.IntegrationPointsElsewhere())
         {
-            _tray.ShowBalloonTip(10000, "ClaudeDeck",
-                "L'intégration Claude Code désigne un autre emplacement de claude-deck.exe (fichier déplacé ?). " +
-                "Menu de l'icône → « Installer l'intégration Claude Code » pour la mettre à jour.",
+            // Windows n'affiche que ~4 lignes : l'action d'abord, le détail dans le journal.
+            Log.Warn("L'intégration Claude Code désigne un autre emplacement de claude-deck.exe : à réinstaller.");
+            _tray.ShowBalloonTip(10000, "ClaudeDeck a changé de dossier",
+                InstallHint,
                 ToolTipIcon.Warning);
         }
         else if (_installer.IntegrationOutdated())
         {
-            _tray.ShowBalloonTip(10000, "ClaudeDeck",
-                "Les hooks installés dans Claude Code ne correspondent plus à la configuration (jeton ou port) : ils sont refusés. " +
-                "Menu de l'icône → « Installer l'intégration Claude Code ».",
+            Log.Warn("Les hooks installés ne correspondent plus à la configuration (jeton ou port) : ils sont refusés.");
+            _tray.ShowBalloonTip(10000, "Intégration à réinstaller",
+                InstallHint,
                 ToolTipIcon.Warning);
         }
         else if (_installer.MissingHookEvents() is { Count: > 0 } missing)
         {
-            _tray.ShowBalloonTip(10000, "ClaudeDeck",
-                $"Nouvelle version : l'intégration Claude Code doit être mise à jour ({string.Join(", ", missing)}). " +
-                "Menu de l'icône → « Installer l'intégration Claude Code ».",
+            Log.Info($"Intégration Claude Code à mettre à jour : {string.Join(", ", missing)}");
+            _tray.ShowBalloonTip(10000, "Intégration à mettre à jour",
+                InstallHint,
                 ToolTipIcon.Info);
         }
         else if (firstRun || !_installer.IntegrationInstalled)
@@ -120,6 +121,9 @@ internal sealed class TrayApplication : ApplicationContext
         Log.Info(message);
         _tray.ShowBalloonTip(6000, "ClaudeDeck", message, ToolTipIcon.Info);
     }
+
+    private const string InstallHint =
+        "Clic droit sur l'icône → « Installer l'intégration Claude Code », puis redémarrez vos sessions.";
 
     private void OnSessionSwitch(object? sender, SessionSwitchEventArgs e)
     {
