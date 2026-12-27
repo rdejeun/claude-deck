@@ -220,6 +220,7 @@ public sealed class SessionTracker
                 s.Interrupted = false;
                 ForgetAgentsAndWaits(s);
                 SetState(s, SessionState.Idle, now);
+                s.PromptSince = now;
                 break;
 
             case "UserPromptSubmit":
@@ -619,6 +620,8 @@ public sealed class SessionTracker
     {
         if (s.State != state || s.WaitReason != reason) s.StateSince = now;
         s.State = state;
+        if (state is SessionState.Working or SessionState.Waiting) s.PromptSince = null;
+        else if (state != SessionState.Compacting) s.PromptSince ??= now;
         s.WaitReason = state == SessionState.Waiting ? reason : WaitReason.None;
         if (s.WaitReason != WaitReason.Question) s.QuestionTitle = null;
         if (state != SessionState.Error) s.ErrorKind = null;

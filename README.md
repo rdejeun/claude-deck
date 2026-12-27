@@ -24,7 +24,7 @@ conversations partagent le même dossier, c'est leur **titre** (lu avec `claude 
 
 | État | Couleur | Déclencheur (hooks Claude Code) |
 |---|---|---|
-| Au repos | gris, invite « > », modèle et remplissage du contexte (« ≈ » si estimé) | `SessionStart`, `Interrupt` (Échap, bouton d'arrêt), rappel d'inactivité |
+| Au repos | gris, invite « > », modèle, heure depuis laquelle l'invite attend une commande | `SessionStart`, `Interrupt` (Échap, bouton d'arrêt), rappel d'inactivité |
 | Travaille | orange très sombre, trois points qui pulsent en vague, comme dans l'extension VS Code (déphasés d'une touche à l'autre), modèle (« Opus 5.5 ») et chrono du tour (`mm:ss` ou `h:mm:ss`, chiffres à largeur fixe) | `UserPromptSubmit`, `PreToolUse`, `PostToolUse` |
 | **Autoriser / Question** | **bleu**, clignotant pendant 10 s puis fixe, icône seule (triangle ou « ? ») ; en bas, l'outil concerné ou le titre de la question (`header` d'AskUserQuestion) | `PermissionRequest`, `Notification` (permission, elicitation), `AskUserQuestion` |
 | Tâche de fond | couleurs du travail, roue crantée en lignes, lente, commande en cours (« npm run dev »), chrono qui continue : Claude a fini, une commande lancée en arrière-plan tourne encore | `Stop` avec une tâche `shell` dans `background_tasks` |
@@ -33,9 +33,9 @@ conversations partagent le même dossier, c'est leur **titre** (lu avec `claude 
 | Limite atteinte | ambre, cadran, heure de retour si une limite du forfait est épuisée | `StopFailure` (`rate_limit`) |
 | Erreur | rouge, croix, cause en un mot (« Serveur », « Connexion », « Paiement »…) | `StopFailure` |
 
-**Niveau de contexte** (bord droit de chaque session) : la partie colorée est le contexte consommé, la partie pâle ce
-qui reste avant la compaction automatique. Bleu, orange à 90 %, rouge à 95 % ; blanc sur le fond bleu d'une attente.
-Absent tant que le contexte n'est pas connu (avant la première réponse).
+**Contexte consommé** : pourcentage écrit à droite de la ligne du bas (« 04:12  58 % »), orange à 90 %, rouge à 95 %.
+Absent sur Autoriser, Question et Limite, où cette ligne est déjà prise, et tant que le contexte n'est pas connu (avant
+la première réponse).
 
 **Appui sur une session** : met au premier plan la fenêtre qui l'héberge (VS Code — la bonne fenêtre si plusieurs —
 ou Windows Terminal) et acquitte l'état « terminé ».

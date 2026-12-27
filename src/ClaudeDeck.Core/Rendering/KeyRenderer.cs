@@ -54,15 +54,7 @@ public sealed class KeyRenderer : IDisposable
                 using var p = Fill(stripe);
                 canvas.DrawRect(0, 78, 80, 2, p);
             }
-            if (v.Level is { } level)
-            {
-                using (var ground = Fill(v.Background)) canvas.DrawRect(76, 0, 4, 80, ground); // coupe le bandeau du bas
-                using (var track = new SKPaint { Color = new SKColor(255, 255, 255, 38) }) canvas.DrawRect(77, 0, 3, 80, track);
-                var h = 80f * (float)Math.Clamp(level, 0, 1);
-                using var p = Fill(v.LevelColor);
-                canvas.DrawRect(77, 80 - h, 3, h, p);
-            }
-            if (v.Badge is { } badge) DrawBadge(canvas, badge, v.BadgeColor, v.Level is null ? 78f : 75f);
+            if (v.Badge is { } badge) DrawBadge(canvas, badge, v.BadgeColor, 78f);
         }
 
         // Le fond est opaque : prémultiplié == non prémultiplié.
@@ -74,9 +66,8 @@ public sealed class KeyRenderer : IDisposable
 
     private void DrawIconLayout(SKCanvas c, KeyView v)
     {
-        // Marge latérale des textes, élargie quand le niveau de contexte occupe le bord droit.
-        var edge = v.Level is null ? 3f : 5f;
-        var titleRight = (v.Badge is null ? 76f : 56f) - (v.Level is null ? 0f : v.Badge is null ? 1f : 3f);
+        const float edge = 3f; // marge latérale des textes
+        var titleRight = v.Badge is null ? 76f : 56f;
         if (v.Title is { } t)
         {
             // Centré s'il tient à taille normale, sinon aligné à gauche (réduit jusqu'à 10,5 px puis tronqué).
@@ -114,10 +105,45 @@ public sealed class KeyRenderer : IDisposable
         }
 
         // Ligne du bas (chrono) au plus près du bord inférieur.
-        if (v.Sub is { } sub)
+        if (v.Percent is { } percent)
+        {
+            DrawSubAndPercent(c, v.Sub, percent, v.Muted, v.PercentColor, 77f);
+        }
+        else if (v.Sub is { } sub)
         {
             if (v.SubMono) DrawTabular(c, sub, _regular, 11f, 40f, 77f, v.Muted); // 1 px plus bas que les autres lignes du bas
             else DrawText(c, sub, _regular, 11f, 8f, edge, 80f - edge, 76f, v.Muted, SKTextAlign.Center);
+        }
+    }
+
+    /// <summary>
+    /// Ligne du bas en deux parties : texte (chrono, heure, ancienneté) et contexte consommé, avec une demi-espace avant « % ».
+    /// Chiffres à largeur fixe des deux côtés ; l'espace libre est réparti également à gauche, au milieu et à droite.
+    /// </summary>
+    private void DrawSubAndPercent(SKCanvas c, string? sub, int percent, Rgb subColor, Rgb percentColor, float baseline)
+    {
+        sub ??= "";
+        var number = percent.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        const float minGap = 5f, minSide = 2f;
+        var size = 11f;
+        while (true)
+        {
+            using var font = new SKFont(_regular, size);
+            var half = font.MeasureText(" ") / 2f;
+            float left = TabularWidth(font, sub), digits = TabularWidth(font, number), sign = font.MeasureText("%");
+            var free = 80f - left - digits - half - sign;
+            if (free < minGap + 2 * minSide && size > 8f)
+            {
+                size -= 0.5f;
+                continue;
+            }
+            var gap = sub.Length == 0 ? 0f : Math.Max(minGap, free / 3f);
+            var x = (free - gap) / 2f;
+            DrawTabular(c, sub, _regular, size, x + left / 2f, baseline, subColor);
+            x += left + gap;
+            DrawTabular(c, number, _regular, size, x + digits / 2f, baseline, percentColor);
+            DrawTabular(c, "%", _regular, size, x + digits + half + sign / 2f, baseline, percentColor);
+            return;
         }
     }
 
@@ -376,7 +402,7 @@ public sealed class KeyRenderer : IDisposable
             {
                 // Proportions de l'extension VS Code : dans un carré de 12, points espacés de 4, rayon 1,35 ± 0,45,
                 // chacun en retard d'un quart de cycle sur le précédent.
-                var unit = r / 2.8f;
+                var unit = r / 3.3f; // ≈ 37 px de large
                 using var dot = Fill(color);
                 for (var i = 0; i < 3; i++)
                 {
@@ -496,16 +522,23 @@ public sealed class KeyRenderer : IDisposable
     {
         using var font = new SKFont(face, size) { Subpixel = true, Edging = SKFontEdging.Antialias };
         using var paint = Fill(color);
-        var cell = "0123456789".Max(d => font.MeasureText(d.ToString()));
+        var cell = DigitCell(font);
         float Width(char ch) => char.IsDigit(ch) ? cell : font.MeasureText(ch.ToString());
-        var total = text.Sum(Width);
-        var x = centerX - total / 2f;
+        var x = centerX - TabularWidth(font, text) / 2f;
         foreach (var ch in text)
         {
             var w = Width(ch);
             c.DrawText(ch.ToString(), x + w / 2f, baseline, SKTextAlign.Center, font, paint);
             x += w;
         }
+    }
+
+    private static float DigitCell(SKFont font) => "0123456789".Max(d => font.MeasureText(d.ToString()));
+
+    private static float TabularWidth(SKFont font, string text)
+    {
+        var cell = DigitCell(font);
+        return text.Sum(ch => char.IsDigit(ch) ? cell : font.MeasureText(ch.ToString()));
     }
 
     private static SKPaint Fill(Rgb color) => new() { Color = ToSk(color), IsAntialias = true, Style = SKPaintStyle.Fill };

@@ -157,17 +157,22 @@ public sealed class KeyViewBuilder
                     Background = C.IdleBg, Foreground = C.IdleFg, Accent = C.IdleAccent, Muted = C.IdleMuted,
                     Title = title, Icon = KeyIcon.Prompt,
                     Main = s.Model ?? "Claude", MainRegular = true,
-                    Sub = s.ContextUsedPercent is { } ctx ? $"contexte {(s.ContextEstimated ? "≈ " : "")}{ctx:0} %" : null,
+                    // Heure depuis laquelle l'invite attend une commande.
+                    Sub = TimeZoneInfo.ConvertTime(s.PromptSince ?? s.StateSince, _zone).ToString("HH:mm", CultureInfo.InvariantCulture),
+                    SubMono = true,
                 },
             };
-            if (s.ContextUsedPercent is { } used)
+            // Contexte consommé, à droite de la ligne du bas ; absent quand elle est déjà prise (outil, question, heure de retour).
+            if (s.ContextUsedPercent is { } used && s.State != SessionState.Waiting && s.ErrorKind != "rate_limit")
             {
+                var percent = (int)Math.Round(Math.Clamp(used, 0, 100));
                 view = view with
                 {
-                    // Arrondi au pixel : l'image n'est pas renvoyée au Stream Deck sans changement visible.
-                    Level = Math.Round(Math.Clamp(used / 100, 0, 1) * 80) / 80,
-                    // Mêmes seuils que les jauges ; sur le fond bleu d'une attente, le bleu serait invisible.
-                    LevelColor = used < 90 && s.State == SessionState.Waiting ? view.Foreground : GaugeColor(used),
+                    Percent = percent,
+                    // Mêmes seuils d'alerte que les jauges.
+                    PercentColor = percent >= 90 ? GaugeColor(percent) : view.Foreground,
+                    // « il y a 3 min » ne tiendrait pas à côté.
+                    Sub = s.State is SessionState.Done or SessionState.Error ? ShortAgo(now - s.StateSince) : view.Sub,
                 };
             }
         }
@@ -285,6 +290,10 @@ public sealed class KeyViewBuilder
         if (d.TotalHours < 48) return $"il y a {(int)d.TotalHours} h";
         return $"il y a {(int)d.TotalDays} j";
     }
+
+    /// <summary>Ancienneté sans « il y a » : « &lt; 1 min », « 3 min », « 2 h ».</summary>
+    public static string ShortAgo(TimeSpan d) =>
+        d.TotalSeconds < 45 ? "< 1 min" : Ago(d)["il y a ".Length..];
 
     // ───────────────────────────── Jauges forfait ─────────────────────────────
 

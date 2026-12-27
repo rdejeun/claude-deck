@@ -37,6 +37,7 @@ public sealed class Session
         CreatedAt = now;
         LastEventAt = now;
         StateSince = now;
+        PromptSince = now;
     }
 
     public string Id { get; }
@@ -55,6 +56,11 @@ public sealed class Session
 
     public SessionState State { get; set; } = SessionState.Idle;
     public DateTimeOffset StateSince { get; set; }
+    /// <summary>
+    /// Depuis quand l'invite attend une commande de l'utilisateur (fin du dernier tour ou ouverture de la session), ou null
+    /// pendant un tour. Contrairement à <see cref="StateSince"/>, ne change pas quand « terminé » passe « au repos ».
+    /// </summary>
+    public DateTimeOffset? PromptSince { get; set; }
     public WaitReason WaitReason { get; set; }
 
     /// <summary>Demandes en attente de l'utilisateur ; la première est affichée.</summary>
@@ -139,7 +145,7 @@ public sealed class Session
     public SessionSnapshot Snapshot() => new(
         Id, DisplayName, Cwd, SessionName, Model, State, StateSince, WaitReason, CurrentTool, LastTool,
         TurnStartedAt, LastTurnDuration, ActiveSubagents, ContextUsedPercent, CostUsd, LastEventAt, Client, ContextEstimated,
-        QuestionTitle, SessionName ?? GeneratedTitle, ErrorKind, ShellCommand);
+        QuestionTitle, SessionName ?? GeneratedTitle, ErrorKind, ShellCommand, PromptSince: PromptSince);
 }
 
 /// <summary>Copie immuable d'une session, partagée avec le rendu et l'API web.</summary>
@@ -166,7 +172,8 @@ public sealed record SessionSnapshot(
     string? Title = null,
     string? ErrorKind = null,
     string? ShellCommand = null,
-    string? TileName = null)
+    string? TileName = null,
+    DateTimeOffset? PromptSince = null)
 {
     /// <summary>Texte du haut de la touche : le dossier, ou le titre quand plusieurs conversations partagent ce dossier.</summary>
     public string TileLabel => TileName ?? DisplayName;

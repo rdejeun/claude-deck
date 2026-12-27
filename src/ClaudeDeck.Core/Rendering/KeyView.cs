@@ -65,9 +65,9 @@ public sealed record KeyView
     public double? Bar { get; init; }
     public Rgb BarColor { get; init; } = Rgb.Hex(0x22C55E);
 
-    /// <summary>Niveau vertical sur le bord droit (0..1) : contexte consommé ; la partie pâle est ce qui reste.</summary>
-    public double? Level { get; init; }
-    public Rgb LevelColor { get; init; } = Rgb.Hex(0x3B82F6);
+    /// <summary>Contexte consommé (0..100), écrit à droite de <see cref="Sub"/> sur la ligne du bas.</summary>
+    public int? Percent { get; init; }
+    public Rgb PercentColor { get; init; } = Rgb.Hex(0xFFFFFF);
 
     /// <summary>Repère de rythme sur la barre : part écoulée de la fenêtre de temps (0..1).</summary>
     public double? Pace { get; init; }

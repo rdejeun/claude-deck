@@ -379,40 +379,87 @@ public class ReviewTileTests
     }
 
     [Theory]
-    [InlineData(SessionState.Working)]
-    [InlineData(SessionState.BackgroundTask)]
-    [InlineData(SessionState.Waiting)]
-    [InlineData(SessionState.Done)]
-    [InlineData(SessionState.Idle)]
-    [InlineData(SessionState.Compacting)]
-    [InlineData(SessionState.Error)]
-    public void Context_level_is_drawn_in_every_state(SessionState state)
+    [InlineData(SessionState.Working, true)]
+    [InlineData(SessionState.BackgroundTask, true)]
+    [InlineData(SessionState.Done, true)]
+    [InlineData(SessionState.Idle, true)]
+    [InlineData(SessionState.Compacting, true)]
+    [InlineData(SessionState.Error, true)]
+    [InlineData(SessionState.Waiting, false)] // ligne déjà prise par l'outil ou la question
+    public void Context_percent_is_written_on_the_bottom_line(SessionState state, bool shown)
     {
-        var s = After("PreToolUse", new { tool_name = "Read" }) with { State = state, ContextUsedPercent = 50 };
-        Assert.Null(_b.Session(s with { ContextUsedPercent = null }, Now, 0).Level);
-        var v = _b.Session(s, Now, 0, hiddenCount: 2, hiddenWaiting: 1);
-        Assert.Equal(0.5, v.Level);
+        var s = After("PreToolUse", new { tool_name = "Read" }) with { State = state, ContextUsedPercent = 58.4, StateSince = Now.AddMinutes(-2) };
+        var v = _b.Session(s, Now, 0);
+        Assert.Equal(shown ? 58 : null, v.Percent);
+        Assert.Null(_b.Session(s with { ContextUsedPercent = null }, Now, 0).Percent);
+        if (state is SessionState.Done or SessionState.Error)
+        {
+            Assert.Equal("2 min", v.Sub);
+            Assert.Equal("< 1 min", _b.Session(s with { StateSince = Now }, Now, 0).Sub);
+            Assert.Equal("il y a 2 min", _b.Session(s with { ContextUsedPercent = null }, Now, 0).Sub);
+        }
+    }
 
-        using var r = new KeyRenderer(80);
-        var img = r.Render(v).Rgba;
-        Rgb At(int x, int y) => new(img[(y * 80 + x) * 4], img[(y * 80 + x) * 4 + 1], img[(y * 80 + x) * 4 + 2]);
-        Assert.Equal(v.LevelColor, At(78, 79));
-        Assert.Equal(v.LevelColor, At(78, 40));
-        Assert.NotEqual(v.LevelColor, At(78, 39));
-        Assert.NotEqual(v.LevelColor, v.Background);
+    [Fact]
+    public void Limit_tile_keeps_its_return_time_alone()
+    {
+        var s = After("PreToolUse", null) with { State = SessionState.Error, ErrorKind = "rate_limit", ContextUsedPercent = 58 };
+        Assert.Null(_b.Session(s, Now, 0).Percent);
     }
 
     [Theory]
-    [InlineData(89.9)]
-    [InlineData(90)]
-    [InlineData(95)]
-    [InlineData(130)]
-    public void Context_level_uses_the_gauge_thresholds(double percent)
+    [InlineData(89.4, 89)]
+    [InlineData(90, 90)]
+    [InlineData(95, 95)]
+    [InlineData(130, 100)]
+    public void Context_percent_uses_the_gauge_alert_colours(double used, int shown)
     {
-        var v = _b.Session(After("PreToolUse", null) with { ContextUsedPercent = percent }, Now, 0);
-        var gauge = _b.SessionWindow(new RateWindow(percent, Now.AddHours(1), Now, "oauth"), null, Now);
-        Assert.Equal(gauge.BarColor, v.LevelColor);
-        Assert.InRange(v.Level!.Value, 0, 1);
+        var v = _b.Session(After("PreToolUse", null) with { ContextUsedPercent = used }, Now, 0);
+        var gauge = _b.SessionWindow(new RateWindow(used, Now.AddHours(1), Now, "oauth"), null, Now);
+        Assert.Equal(shown, v.Percent);
+        Assert.Equal(used >= 90 ? gauge.BarColor : v.Foreground, v.PercentColor);
+    }
+
+    [Theory]
+    [InlineData("04:12", 58)]
+    [InlineData("1:04:12", 100)] // le plus large
+    [InlineData("< 1 min", 100)]
+    public void Bottom_line_fits_and_keeps_both_parts_apart(string sub, int percent)
+    {
+        using var r = new KeyRenderer(80);
+        var black = Rgb.Hex(0);
+        bool[] Columns(KeyView v)
+        {
+            var img = r.Render(v).Rgba;
+            return Enumerable.Range(0, 80).Select(x => Enumerable.Range(66, 14).Any(y => img[(y * 80 + x) * 4] > 60)).ToArray();
+        }
+        var baseView = new KeyView { Background = black, Main = " ", Percent = percent };
+        var left = Columns(baseView with { Sub = sub, Muted = Rgb.Hex(0xFFFFFF), PercentColor = black });
+        var right = Columns(baseView with { Sub = sub, Muted = black, PercentColor = Rgb.Hex(0xFFFFFF) });
+        Assert.False(left[0] || right[79]);
+        Assert.True(Array.IndexOf(right, true) - Array.LastIndexOf(left, true) >= 4);
+    }
+
+    [Fact]
+    public void Idle_time_is_the_end_of_the_last_turn_not_the_fade_of_done()
+    {
+        var time = new FakeTime { Now = Now };
+        var t = new SessionTracker(time) { DoneFadeAfter = TimeSpan.FromMinutes(10) };
+        void Hook(string e) => t.HandleHook(J.Hook("a", e, null));
+        SessionSnapshot Get() => t.Snapshot().Single();
+
+        Hook("UserPromptSubmit");
+        Assert.Null(Get().PromptSince);
+        time.Advance(TimeSpan.FromMinutes(3));
+        Hook("Stop");
+        var end = Now.AddMinutes(3);
+        Assert.Equal(end, Get().PromptSince);
+        time.Advance(TimeSpan.FromMinutes(11));
+        t.Sweep();
+        Assert.Equal(SessionState.Idle, Get().State);
+        Assert.Equal(end, Get().PromptSince);
+        Hook("UserPromptSubmit");
+        Assert.Null(Get().PromptSince);
     }
 
     [Fact]

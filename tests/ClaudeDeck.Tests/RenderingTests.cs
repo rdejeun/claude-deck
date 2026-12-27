@@ -391,8 +391,11 @@ public class StyleTests
         Assert.Equal(KeyIcon.Prompt, idle.Icon);
         Assert.Equal("Opus 5.5", idle.Main);
         Assert.True(idle.MainRegular);
-        Assert.Equal("contexte 34 %", idle.Sub);
-        Assert.Equal("contexte ≈ 34 %", b.Session(S(SessionState.Idle) with { ContextUsedPercent = 34.4, ContextEstimated = true }, Now, 0).Sub);
+        Assert.Equal(34, idle.Percent);
+        // Heure depuis laquelle l'invite attend, dans le fuseau local.
+        Assert.Equal("09:41", b.Session(S(SessionState.Idle) with { PromptSince = Now.AddMinutes(-19) }, Now, 0).Sub);
+        var paris = new KeyViewBuilder(TimeZoneInfo.CreateCustomTimeZone("t", TimeSpan.FromHours(1), "t", "t"));
+        Assert.Equal("10:41", paris.Session(S(SessionState.Idle) with { PromptSince = Now.AddMinutes(-19) }, Now, 0).Sub);
         var bg = idle.Background;
         Assert.True(Math.Abs(bg.R - bg.B) <= 8 && Math.Abs(bg.R - bg.G) <= 8); // gris neutre
         using var r = new KeyRenderer();
