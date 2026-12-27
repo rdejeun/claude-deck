@@ -372,6 +372,19 @@ public sealed class KeyRenderer : IDisposable
                 }
                 break;
             }
+            case KeyIcon.Dots:
+            {
+                // Proportions de l'extension VS Code : dans un carré de 12, points espacés de 4, rayon 1,35 ± 0,45,
+                // chacun en retard d'un quart de cycle sur le précédent.
+                var unit = r / 2.8f;
+                using var dot = Fill(color);
+                for (var i = 0; i < 3; i++)
+                {
+                    var radius = 1.35 + 0.45 * Math.Cos((phase - i / 4.0) * 2 * Math.PI);
+                    c.DrawCircle(cx + (i - 1) * 4 * unit, cy, (float)radius * unit, dot);
+                }
+                break;
+            }
             case KeyIcon.Clock:
                 c.DrawCircle(cx, cy, r, stroke);
                 c.DrawLine(cx, cy, cx, cy - r * 0.55f, stroke);

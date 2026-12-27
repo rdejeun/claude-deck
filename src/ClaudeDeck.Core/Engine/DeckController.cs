@@ -238,6 +238,7 @@ public sealed class DeckController : IDisposable
             var now = _time.GetUtcNow();
             _builder.StaleAfter = TimeSpan.FromMinutes(Math.Max(1, cfg.PlanUsage.StaleAfterMinutes));
             _builder.WorkingAnimation = _animations.Get(cfg.Display);
+            _builder.WorkingDots = cfg.Display.WorkingAnimation == WorkingAnimations.Dots;
 
             var views = BuildViews(now, cfg);
             var changed = false;
@@ -293,7 +294,7 @@ public sealed class DeckController : IDisposable
             // Le compteur de sessions masquées s'affiche sur la dernière touche de la ligne.
             var last = i == SessionSlots - 1;
             // Touches déphasées d'un tiers de cycle : plusieurs sessions au travail ne s'animent pas en même temps.
-            var cycle = _builder.WorkingAnimation?.TotalMs ?? 1000;
+            var cycle = _builder.WorkingCycleMs;
             views[i] = _builder.Session(alloc.Slots[i], now, animMs,
                 last ? alloc.HiddenCount : 0, last ? alloc.HiddenWaiting : 0, phaseOffsetMs: i * cycle / SessionSlots);
         }

@@ -291,6 +291,49 @@ public class AnimationTests
     }
 
     [Fact]
+    public void Dots_pulse_from_left_to_right_like_the_vs_code_extension()
+    {
+        var now = new DateTimeOffset(2026, 11, 8, 10, 0, 0, TimeSpan.Zero);
+        var s = new SessionSnapshot("id", "p", null, null, "Opus 5.5", SessionState.Working, now, WaitReason.None, null, null,
+            now, null, 0, null, null, now, null);
+        var b = new KeyViewBuilder(TimeZoneInfo.Utc) { WorkingDots = true };
+        Assert.Equal(1440, b.WorkingCycleMs);
+        Assert.Equal(KeyIcon.Dots, b.Session(s, now, 0).Icon);
+
+        using var r = new KeyRenderer(80);
+        // Pixels allumés dans la colonne centrale de chaque point = son diamètre.
+        int[] Heights(long ms)
+        {
+            var v = b.Session(s, now, ms);
+            var img = r.Render(v).Rgba;
+            return new[] { 25, 40, 55 }.Select(x => Enumerable.Range(20, 30).Count(y => img[(y * 80 + x) * 4] > 150)).ToArray();
+        }
+        var start = Heights(0);
+        Assert.True(start[0] > start[1] && start[1] > start[2]);
+        var half = Heights(720);
+        Assert.True(half[2] > half[1] && half[1] > half[0]);
+        Assert.Equal(start, Heights(1440));
+        // Même image pendant tout un pas : rien à renvoyer au Stream Deck.
+        Assert.Equal(r.Render(b.Session(s, now, 0)).Hash, r.Render(b.Session(s, now, 143)).Hash);
+        Assert.NotEqual(r.Render(b.Session(s, now, 0)).Hash, r.Render(b.Session(s, now, 144)).Hash);
+    }
+
+    [Theory]
+    [InlineData("asterisk", "dots")]
+    [InlineData("ring", "ring")]
+    [InlineData("gif", "gif")]
+    public void New_animation_replaces_only_the_previous_default(string before, string after)
+    {
+        var cfg = new ClaudeDeck.Core.Config.DeckConfig { SchemaVersion = 3 };
+        cfg.Display.WorkingAnimation = before;
+        Assert.True(ClaudeDeck.Core.Config.ConfigStore.Migrate(cfg));
+        Assert.Equal(after, cfg.Display.WorkingAnimation);
+        cfg.Display.WorkingAnimation = "asterisk"; // choisi ensuite dans les réglages : conservé
+        Assert.False(ClaudeDeck.Core.Config.ConfigStore.Migrate(cfg));
+        Assert.Equal("asterisk", cfg.Display.WorkingAnimation);
+    }
+
+    [Fact]
     public void Old_config_is_migrated_to_smooth_animation()
     {
         var cfg = new ClaudeDeck.Core.Config.DeckConfig { SchemaVersion = 0 };

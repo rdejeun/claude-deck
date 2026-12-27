@@ -9,7 +9,7 @@ namespace ClaudeDeck.Core.Config;
 /// <summary>Configuration persistée dans <c>%APPDATA%\ClaudeDeck\config.json</c>. Ne contient aucun secret.</summary>
 public sealed class DeckConfig
 {
-    public const int CurrentSchemaVersion = 3;
+    public const int CurrentSchemaVersion = 4;
 
     /// <summary>Version du format, pour migrer les anciens fichiers.</summary>
     public int SchemaVersion { get; set; }
@@ -45,10 +45,10 @@ public sealed class DisplayConfig
     public int AnimationFps { get; set; } = 12;
 
     /// <summary>
-    /// Animation de l'état « travaille » : <c>asterisk</c> (astérisque de Claude Code, défaut), <c>ring</c> (anneau
-    /// vectoriel) ou <c>gif</c> (fichier <see cref="WorkingAnimationPath"/>).
+    /// Animation de l'état « travaille » : <c>dots</c> (trois points en vague de l'extension VS Code, défaut),
+    /// <c>asterisk</c> (astérisque de Claude Code), <c>ring</c> (anneau vectoriel) ou <c>gif</c> (fichier <see cref="WorkingAnimationPath"/>).
     /// </summary>
-    public string WorkingAnimation { get; set; } = WorkingAnimations.Asterisk;
+    public string WorkingAnimation { get; set; } = WorkingAnimations.Dots;
 
     /// <summary>GIF animé personnel, utilisé quand <see cref="WorkingAnimation"/> vaut <c>gif</c>.</summary>
     public string? WorkingAnimationPath { get; set; }
@@ -74,6 +74,7 @@ public sealed class DisplayConfig
 
 public static class WorkingAnimations
 {
+    public const string Dots = "dots";
     public const string Asterisk = "asterisk";
     public const string Ring = "ring";
     public const string Gif = "gif";
@@ -268,6 +269,8 @@ public sealed class ConfigStore
         if (cfg.SchemaVersion < 2 && cfg.Display.AnimationFps == 4) cfg.Display.AnimationFps = 12;
         // v2 → v3 : la source OAuth fournit les crédits d'utilisation et les réinitialisations immédiates.
         if (cfg.SchemaVersion < 3) cfg.PlanUsage.OAuthFallback = true;
+        // v3 → v4 : nouvelle animation de Claude Code ; un anneau ou un GIF choisi par l'utilisateur est conservé.
+        if (cfg.SchemaVersion < 4 && cfg.Display.WorkingAnimation == WorkingAnimations.Asterisk) cfg.Display.WorkingAnimation = WorkingAnimations.Dots;
         cfg.SchemaVersion = DeckConfig.CurrentSchemaVersion;
         return true;
     }

@@ -23,6 +23,8 @@ public enum KeyIcon
     Spark,
     /// <summary>Roue crantée, tournée selon <see cref="KeyView.SpinnerPhase"/> (tâche de fond).</summary>
     Gear,
+    /// <summary>Trois points qui pulsent en vague, selon <see cref="KeyView.SpinnerPhase"/> (animation de l'extension VS Code).</summary>
+    Dots,
     /// <summary>Cadran (limite du forfait atteinte, retour à une heure connue).</summary>
     Clock,
 }

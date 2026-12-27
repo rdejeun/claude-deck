@@ -110,7 +110,7 @@ static class Gallery
         var now = DateTimeOffset.UtcNow;
         var b = new ClaudeDeck.Core.Rendering.KeyViewBuilder(TimeZoneInfo.Utc)
         {
-            WorkingAnimation = ClaudeDeck.Core.Rendering.SpriteAnimation.LoadEmbeddedClaudeSpinner(),
+            WorkingDots = true,
             LimitResetsAt = now.AddMinutes(43),
         };
         using var r = new ClaudeDeck.Core.Rendering.KeyRenderer(80);
@@ -152,7 +152,7 @@ static class Gallery
         foreach (var (name, view) in views)
             File.WriteAllBytes(Path.Combine(dir, name + ".png"), ClaudeDeck.Core.Rendering.KeyRenderer.ToPng(r.Render(view)));
 
-        // Animation « travaille » : une image toutes les 50 ms sur un cycle complet.
+        // Animations : un cycle complet de chacune.
         var compactDir = Path.Combine(dir, "compact");
         Directory.CreateDirectory(compactDir);
         for (var t = 0; t < 1600; t += 80)
@@ -168,7 +168,7 @@ static class Gallery
         var anim = Path.Combine(dir, "anim");
         Directory.CreateDirectory(anim);
         var working = S(ClaudeDeck.Core.Model.SessionState.Working, "Bash");
-        for (var t = 0; t < 2000; t += 50)
+        for (var t = 0; t < b.WorkingCycleMs; t += 48)
             File.WriteAllBytes(Path.Combine(anim, $"working-{t:0000}.png"),
                 ClaudeDeck.Core.Rendering.KeyRenderer.ToPng(r.Render(b.Session(working, now, t))));
         Console.WriteLine($"{views.Length} images écrites dans {dir}");

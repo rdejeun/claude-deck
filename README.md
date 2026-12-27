@@ -25,7 +25,7 @@ conversations partagent le même dossier, c'est leur **titre** (lu avec `claude 
 | État | Couleur | Déclencheur (hooks Claude Code) |
 |---|---|---|
 | Au repos | gris, invite « > », modèle et remplissage du contexte (« ≈ » si estimé) | `SessionStart`, `Interrupt` (Échap, bouton d'arrêt), rappel d'inactivité |
-| Travaille | orange très sombre, astérisque animé (2 s, déphasé d'une touche à l'autre), modèle (« Opus 5.5 ») et chrono du tour (`mm:ss` ou `h:mm:ss`, chiffres à largeur fixe) | `UserPromptSubmit`, `PreToolUse`, `PostToolUse` |
+| Travaille | orange très sombre, trois points qui pulsent en vague, comme dans l'extension VS Code (déphasés d'une touche à l'autre), modèle (« Opus 5.5 ») et chrono du tour (`mm:ss` ou `h:mm:ss`, chiffres à largeur fixe) | `UserPromptSubmit`, `PreToolUse`, `PostToolUse` |
 | **Autoriser / Question** | **bleu**, clignotant pendant 10 s puis fixe, icône seule (triangle ou « ? ») ; en bas, l'outil concerné ou le titre de la question (`header` d'AskUserQuestion) | `PermissionRequest`, `Notification` (permission, elicitation), `AskUserQuestion` |
 | Tâche de fond | couleurs du travail, roue crantée en lignes, lente, commande en cours (« npm run dev »), chrono qui continue : Claude a fini, une commande lancée en arrière-plan tourne encore | `Stop` avec une tâche `shell` dans `background_tasks` |
 | Terminé | vert, coche seule, « il y a 3 min » | `Stop` |
@@ -161,7 +161,7 @@ Les pourcentages 5 h / semaine viennent du champ officiel `rate_limits` que Clau
 - Windows peut refuser le changement de premier plan dans certains cas (l'icône de la barre des tâches clignote alors).
 - Exécutable non signé : voir [Antivirus et SmartScreen](#antivirus-et-smartscreen).
 - Animation « travaille » : affichage à 12 images/s (réglage `display.animationFps`) ; si le débit USB du Stream Deck
-  ne suit pas, des images sont sautées. Autres choix dans les réglages : anneau, ou votre propre GIF.
+  ne suit pas, des images sont sautées. Autres choix dans les réglages : astérisque de Claude Code, anneau, ou votre propre GIF.
 
 ## Développement
 

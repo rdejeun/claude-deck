@@ -45,8 +45,17 @@ public sealed class KeyViewBuilder
     /// <summary>Durée du clignotement d'une touche en attente (permission, question).</summary>
     public static readonly TimeSpan BlinkDuration = TimeSpan.FromSeconds(10);
 
-    /// <summary>Animation de l'état « travaille ». Null = anneau vectoriel.</summary>
+    /// <summary>Animation de l'état « travaille ». Null = dessin vectoriel : trois points ou anneau.</summary>
     public SpriteAnimation? WorkingAnimation { get; set; }
+
+    /// <summary>Sans <see cref="WorkingAnimation"/> : trois points en vague plutôt que l'anneau.</summary>
+    public bool WorkingDots { get; set; }
+
+    /// <summary>Les points avancent comme dans l'extension VS Code : 10 pas de 144 ms.</summary>
+    private const int DotSteps = 10, DotStepMs = 144;
+
+    /// <summary>Durée d'un cycle de l'animation « travaille », en millisecondes.</summary>
+    public int WorkingCycleMs => WorkingAnimation?.TotalMs ?? (WorkingDots ? DotSteps * DotStepMs : 1000);
 
     /// <summary>Heure à laquelle la limite du forfait épuisée se réinitialise, ou null si aucune ne l'est.</summary>
     public DateTimeOffset? LimitResetsAt { get; set; }
@@ -70,7 +79,9 @@ public sealed class KeyViewBuilder
             var title = s.TileLabel;
             // Clignotement à 1 Hz pendant les 10 premières secondes d'une attente, puis bleu vif fixe.
             var blinkOn = now - s.StateSince >= BlinkDuration || animMs / 500 % 2 == 0;
-            var phase = (animMs + phaseOffsetMs) % 1000 / 1000.0;
+            var phase = WorkingDots
+                ? (animMs + phaseOffsetMs) / DotStepMs % DotSteps / (double)DotSteps
+                : (animMs + phaseOffsetMs) % 1000 / 1000.0;
             var sprite = WorkingAnimation?.FrameAt(animMs + phaseOffsetMs);
             view = s.State switch
             {
@@ -78,7 +89,7 @@ public sealed class KeyViewBuilder
                 {
                     Background = C.WorkBg, Foreground = C.WorkFg, Accent = C.WorkAccent, Muted = C.WorkMuted,
                     Title = title,
-                    Icon = sprite is null ? KeyIcon.Spinner : KeyIcon.None,
+                    Icon = sprite is not null ? KeyIcon.None : WorkingDots ? KeyIcon.Dots : KeyIcon.Spinner,
                     SpinnerPhase = sprite is null ? phase : 0,
                     IconSprite = sprite,
                     // Le modèle (graisse normale) pendant tout le travail ; l'activité et le chrono en dessous.

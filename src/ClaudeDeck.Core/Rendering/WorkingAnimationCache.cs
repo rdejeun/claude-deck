@@ -24,6 +24,7 @@ public sealed class WorkingAnimationCache
     {
         switch (display.WorkingAnimation)
         {
+            case WorkingAnimations.Dots:
             case WorkingAnimations.Ring:
                 return null;
             case WorkingAnimations.Gif when !string.IsNullOrWhiteSpace(display.WorkingAnimationPath):

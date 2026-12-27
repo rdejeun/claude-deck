@@ -296,7 +296,7 @@ public sealed class DeckApi
             if (I("doneFadeMinutes") is { } df) c.Display.DoneFadeMinutes = Math.Clamp(df, 0, 24 * 60);
             if (B("oauthFallback") is { } of) c.PlanUsage.OAuthFallback = of;
             if (Str(b, "bottomRightKey") is BottomRightKeys.Logo or BottomRightKeys.Api) c.Display.BottomRightKey = Str(b, "bottomRightKey")!;
-            if (Str(b, "workingAnimation") is WorkingAnimations.Asterisk or WorkingAnimations.Ring or WorkingAnimations.Gif)
+            if (Str(b, "workingAnimation") is WorkingAnimations.Dots or WorkingAnimations.Asterisk or WorkingAnimations.Ring or WorkingAnimations.Gif)
                 c.Display.WorkingAnimation = Str(b, "workingAnimation")!;
             if (b.ContainsKey("workingAnimationPath"))
                 c.Display.WorkingAnimationPath = string.IsNullOrWhiteSpace(Str(b, "workingAnimationPath")) ? null : Str(b, "workingAnimationPath")!.Trim().Trim('"');

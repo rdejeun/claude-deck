@@ -136,7 +136,7 @@ VID `0x0FD9`, PID `0x0063` (Mini) ou `0x0090` (Mini MK.2) — liste configurable
 | Réinitialisation | Fonction : `0B 63` |
 | Touches | Entrée : `01 <k1> … <k6>` (0/1) |
 
-Animations : horloge en millisecondes (clignotement 1 Hz, astérisque 14 étapes égales sur 2 s, déphasé d'un tiers de cycle par touche, ou GIF
+Animations : horloge en millisecondes (clignotement 1 Hz, trois points de l'extension VS Code en 10 pas de 144 ms, astérisque 14 étapes égales sur 2 s, déphasé d'un tiers de cycle par touche, ou GIF
 personnel décodé par SkiaSharp), rendu à `display.animationFps` (12 par défaut) ; une image n'est renvoyée que si
 la touche a changé.
 
