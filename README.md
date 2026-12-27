@@ -33,9 +33,9 @@ conversations partagent le même dossier, c'est leur **titre** (lu avec `claude 
 | Limite atteinte | ambre, cadran, heure de retour si une limite du forfait est épuisée | `StopFailure` (`rate_limit`) |
 | Erreur | rouge, croix, cause en un mot (« Serveur », « Connexion », « Paiement »…) | `StopFailure` |
 
-**Au démarrage** : une animation de moins de 2 s traverse les six touches (signal de monitoring qui devient horizon, réseau
-de nervures, aube, écailles), puis chaque touche fond vers son affichage normal. Un appui la passe ; elle se désactive et se
-rejoue depuis les réglages.
+**Au démarrage** : pendant 3 s, un signal de monitoring parcourt les six touches et ouvre chacune sur une matière animée
+(nervures, courbe à l'encre, écailles, lamelles, réseau de lumières, coquille mouchetée), qui fond ensuite vers l'affichage
+normal. Un appui passe l'animation ; elle se désactive et se rejoue depuis les réglages.
 
 ![Animation de démarrage](docs/images/demarrage.gif)
 

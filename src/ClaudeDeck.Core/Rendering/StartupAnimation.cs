@@ -3,66 +3,80 @@ using SkiaSharp;
 namespace ClaudeDeck.Core.Rendering;
 
 /// <summary>
-/// Animation de démarrage (1,9 s) dessinée sur les six touches comme sur une seule image, bords physiques compris.
-/// Un signal de monitoring traverse le deck et devient l'arc d'horizon qui relie trois matières (nervures bleues en
-/// réseau, aube, écailles vert et or) ; une étoile s'y lève, puis chaque touche fond vers son affichage normal.
+/// Animation de démarrage (3 s) sur les six touches. Un signal de monitoring parcourt chaque rangée ; derrière lui, chaque
+/// touche s'ouvre sur une matière qui s'anime (nervures, tracé à l'encre sur papier, écailles, lamelles, réseau de lumières,
+/// coquille mouchetée), puis fond vers son affichage normal.
 /// Tout est calculé à partir du temps écoulé : si la liaison USB est lente, des images sautent sans ralentir l'animation.
 /// </summary>
 public sealed class StartupAnimation : IDisposable
 {
-    public const int DurationMs = 1900;
+    public const int DurationMs = 3000;
     /// <summary>Début du fondu vers l'affichage normal.</summary>
-    public const int HandoverMs = 1480;
+    public const int HandoverMs = 2420;
 
+    // Une rangée = 288 px, bords physiques de 24 px entre les touches compris : le signal garde sa vitesse d'une touche à l'autre.
     private const int Key = 80, Gap = 24, Pitch = Key + Gap, Columns = 3, Keys = 6;
-    internal const int Width = Columns * Key + 2 * Gap, Height = 2 * Key + Gap;
-
-    // Arc d'horizon : sommet dans la touche du haut au centre, visible sur les trois touches du haut.
-    private const float Peak = 50f, Sag = 24f, Mid = Width / 2f;
-    private const float Radius = (Mid * Mid + Sag * Sag) / (2 * Sag);
+    private const float RowWidth = Columns * Key + 2 * Gap;
+    private const float SweepMs = 950, RowDelayMs = 260, OpenMs = 460;
 
     private static readonly SKColor Ink = new(0x14, 0x14, 0x13), Ivory = new(0xFA, 0xF9, 0xF5), Clay = new(0xE2, 0x7B, 0x55);
 
     private readonly List<(SKPath Path, float Start, float Width)> _veins = [];
     private readonly List<(SKPoint At, float Start)> _nodes = [];
     private readonly List<(SKPoint At, float Size, float Start, bool Warm)> _lights = [];
+    private readonly List<(SKPoint A, SKPoint B, float Start)> _links = [];
+    private readonly List<(SKPoint At, float Rx, float Ry, float Angle, float Start, byte Shade)> _speckles = [];
     private readonly List<(SKPoint At, byte Alpha)> _grain = [];
+    private readonly SKPath _plot = new();
 
     public StartupAnimation()
     {
         var rnd = new Random(56);
-        BuildVeins(rnd);
-        for (var i = 0; i < 26; i++)
-        {
-            var x = Pitch + 4 + (float)rnd.NextDouble() * 72;
-            var y = Pitch + 4 + (float)rnd.NextDouble() * 70;
-            _lights.Add((new SKPoint(x, y), .9f + (float)rnd.NextDouble() * 1.3f, (float)rnd.NextDouble(), rnd.Next(4) != 0));
-        }
-        for (var i = 0; i < 260; i++)
-            _grain.Add((new SKPoint((float)rnd.NextDouble() * Width, (float)rnd.NextDouble() * Height), (byte)rnd.Next(10, 38)));
-    }
+        float Next(float from, float to) => from + (float)rnd.NextDouble() * (to - from);
 
-    /// <summary>Hauteur de l'horizon à l'abscisse x.</summary>
-    private static float Horizon(float x) => Peak + Radius - MathF.Sqrt(Radius * Radius - (x - Mid) * (x - Mid));
+        BuildVeins(rnd);
+        for (var i = 0; i < 90; i++) _grain.Add((new SKPoint(Next(0, Key), Next(0, Key)), (byte)rnd.Next(14, 46)));
+
+        // Lumières espacées, reliées à leurs plus proches voisines.
+        for (var tries = 0; _lights.Count < 17 && tries < 400; tries++)
+        {
+            var at = new SKPoint(Next(6, 74), Next(6, 74));
+            if (_lights.Any(l => SKPoint.Distance(l.At, at) < 13)) continue;
+            _lights.Add((at, Next(1.3f, 2.5f), Next(0, 1), rnd.Next(4) != 0));
+        }
+        foreach (var l in _lights)
+            foreach (var n in _lights.Where(n => n.At != l.At).OrderBy(n => SKPoint.Distance(n.At, l.At)).Take(2))
+                _links.Add((l.At, n.At, Math.Max(l.Start, n.Start)));
+
+        for (var i = 0; i < 74; i++)
+        {
+            var big = i < 12;
+            var r = big ? Next(3f, 6.5f) : Next(.7f, 2.4f);
+            _speckles.Add((new SKPoint(Next(0, Key), Next(0, Key)), r, r * Next(.5f, .9f), Next(0, 180), Next(0, 1), (byte)rnd.Next(3)));
+        }
+
+        ReadOnlySpan<float> plot = [60, 52, 57, 41, 47, 33, 39, 20, 27, 14];
+        for (var i = 0; i < plot.Length; i++)
+        {
+            var x = 13 + i * 6.6f;
+            if (i == 0) _plot.MoveTo(x, plot[i]); else _plot.LineTo(x, plot[i]);
+        }
+    }
 
     /// <param name="ms">Temps écoulé depuis le début.</param>
     /// <param name="live">Affichage normal des six touches, pour le fondu final ; null avant <see cref="HandoverMs"/>.</param>
     public KeyImage[] Render(double ms, IReadOnlyList<KeyImage>? live = null)
     {
-        using var bitmap = new SKBitmap(new SKImageInfo(Width, Height, SKColorType.Rgba8888, SKAlphaType.Premul));
-        using (var c = new SKCanvas(bitmap)) Draw(c, (float)ms);
-
-        var pixels = bitmap.Bytes;
         var images = new KeyImage[Keys];
+        using var bitmap = new SKBitmap(new SKImageInfo(Key, Key, SKColorType.Rgba8888, SKAlphaType.Premul));
         for (var k = 0; k < Keys; k++)
         {
             var (col, row) = (k % Columns, k / Columns);
-            var rgba = new byte[Key * Key * 4];
-            for (var y = 0; y < Key; y++)
-                Buffer.BlockCopy(pixels, ((row * Pitch + y) * Width + col * Pitch) * 4, rgba, y * Key * 4, Key * 4);
+            using (var c = new SKCanvas(bitmap)) DrawKey(c, k, (float)ms - row * RowDelayMs);
+            var rgba = bitmap.Bytes;
 
-            // Fondu du centre vers les bords.
-            var fade = Ease((float)(ms - HandoverMs - Math.Abs(col - 1) * 70 - row * 50) / 230f);
+            // Fondu dans le sens du signal.
+            var fade = Ease((float)(ms - HandoverMs - col * 90 - row * 70) / 300f);
             if (fade > 0 && live is not null && live[k].Size == Key)
             {
                 var target = live[k].Rgba;
@@ -73,105 +87,70 @@ public sealed class StartupAnimation : IDisposable
         return images;
     }
 
-    private void Draw(SKCanvas c, float t)
+    /// <param name="t">Temps propre à la rangée : le signal y entre à 0.</param>
+    private void DrawKey(SKCanvas c, int key, float t)
     {
         c.Clear(Ink);
-        // Les matières se déploient de part et d'autre de l'horizon, le centre d'abord.
-        DrawPanel(c, 1, Ease((t - 430) / 480), () => DrawDawn(c, t));
-        DrawPanel(c, 0, Ease((t - 560) / 480), () => DrawLeaf(c, t));
-        DrawPanel(c, 2, Ease((t - 640) / 480), () => DrawScales(c, t));
-        DrawStar(c, t);
-        DrawSignal(c, t);
-    }
+        var left = key % Columns * Pitch;
+        float Passed(float x) => t - (left + x + 8) / (RowWidth + 16) * SweepMs; // temps depuis le passage du signal en x
 
-    private static void DrawPanel(SKCanvas c, int column, float open, Action draw)
-    {
-        if (open <= 0) return;
-        c.Save();
-        var x = column * Pitch - Gap / 2f;
-        c.ClipRect(new SKRect(x, Peak + Sag / 2 - open * 80, x + Pitch, Peak + Sag / 2 + open * 126));
-        draw();
-        c.Restore();
-    }
-
-    private static SKPath Ground(int column)
-    {
-        var x0 = column * Pitch - Gap / 2f;
-        var path = new SKPath();
-        path.MoveTo(x0, Height);
-        for (var x = x0; x <= x0 + Pitch; x += 4) path.LineTo(x, Horizon(Math.Clamp(x, 0, Width)));
-        path.LineTo(x0 + Pitch, Height);
-        path.Close();
-        return path;
-    }
-
-    // ───── Centre : aube au-dessus d'une planète, dont les lumières s'allument une à une ─────
-
-    private void DrawDawn(SKCanvas c, float t)
-    {
-        var x0 = Pitch - Gap / 2f;
-        var day = .55f + .45f * Ease((t - 600) / 800);
-        using (var sky = new SKPaint { IsAntialias = true })
+        if (Passed(0) > 0)
         {
-            sky.Shader = SKShader.CreateRadialGradient(new SKPoint(Mid, Peak + Radius), Radius + 62,
-                [new(0xD8, 0x4A, 0x1E), new(0xF0, 0x8A, 0x4E), new(0xB9, 0x9B, 0xC0), new(0x5B, 0x8F, 0xCB), new(0x1B, 0x42, 0x78), new(0x08, 0x10, 0x20)],
-                [Radius / (Radius + 62), (Radius + 6) / (Radius + 62), (Radius + 15) / (Radius + 62), (Radius + 28) / (Radius + 62), (Radius + 45) / (Radius + 62), 1f],
-                SKShaderTileMode.Clamp);
-            c.DrawRect(x0, 0, Pitch, Height, sky);
+            // La matière s'ouvre derrière le signal, de part et d'autre de la ligne.
+            using var opening = new SKPath();
+            opening.MoveTo(0, Key / 2f);
+            for (var x = 0; x <= Key; x += 4) opening.LineTo(x, Key / 2f - 41 * Ease(Passed(x) / OpenMs));
+            for (var x = Key; x >= 0; x -= 4) opening.LineTo(x, Key / 2f + 41 * Ease(Passed(x) / OpenMs));
+            opening.Close();
+            c.Save();
+            c.ClipPath(opening, antialias: true);
+            // Temps propre à la matière : 0 à l'arrivée du signal sur la touche.
+            var local = t - left / RowWidth * SweepMs;
+            switch (key)
+            {
+                case 0: DrawLeaf(c, local); break;
+                case 1: DrawPaper(c, local); break;
+                case 2: DrawScales(c, local); break;
+                case 3: DrawGills(c, local); break;
+                case 4: DrawLights(c, local); break;
+                default: DrawShell(c, local); break;
+            }
+            c.Restore();
         }
-        using (var night = new SKPaint { Color = Ink.WithAlpha((byte)(255 * (1 - day))) }) c.DrawRect(x0, 0, Pitch, Height, night);
-        using (var ground = Ground(1))
-        using (var p = new SKPaint { Color = new SKColor(0x0C, 0x0A, 0x0A), IsAntialias = true })
-            c.DrawPath(ground, p);
-
-        foreach (var (at, size, start, warm) in _lights)
-        {
-            var on = Ease((t - 800 - start * 550) / 120);
-            if (on <= 0) continue;
-            using var halo = new SKPaint { Color = (warm ? Clay : Ivory).WithAlpha((byte)(70 * on)), IsAntialias = true };
-            c.DrawCircle(at, size * 2.6f, halo);
-            using var dot = new SKPaint { Color = (warm ? new SKColor(0xFF, 0xA8, 0x7A) : Ivory).WithAlpha((byte)(255 * on)), IsAntialias = true };
-            c.DrawCircle(at, size, dot);
-        }
+        DrawSignal(c, left, t);
     }
 
-    // ───── Gauche : nervures blanches sur cyanotype, qui poussent comme un réseau de neurones ─────
+    // ───── Nervures blanches sur cyanotype, qui poussent comme un réseau de neurones ─────
 
     private void BuildVeins(Random rnd)
     {
-        SKPath Curve(SKPoint a, SKPoint b, float bend)
+        static SKPath Curve(SKPoint a, SKPoint b, float bend)
         {
             var p = new SKPath();
             p.MoveTo(a);
-            var n = new SKPoint(-(b.Y - a.Y), b.X - a.X);
-            p.QuadTo((a.X + b.X) / 2 + n.X * bend, (a.Y + b.Y) / 2 + n.Y * bend, b.X, b.Y);
+            p.QuadTo((a.X + b.X) / 2 - (b.Y - a.Y) * bend, (a.Y + b.Y) / 2 + (b.X - a.X) * bend, b.X, b.Y);
             return p;
         }
 
-        // Trois nervures maîtresses descendent de l'horizon ; chacune se ramifie deux fois.
-        (SKPoint A, SKPoint B)[] mains = [(new(-8, 82), new(60, 190)), (new(28, 68), new(96, 160)), (new(66, 60), new(98, 104))];
-        foreach (var (a, b) in mains)
+        SKPoint a = new(12, 88), b = new(60, -8);
+        _veins.Add((Curve(a, b, .05f), 0f, 2.8f));
+        for (var i = 1; i <= 7; i++)
         {
-            _veins.Add((Curve(a, b, .08f), 0f, 2.4f));
-            for (var i = 1; i <= 5; i++)
+            var f = i / 8f;
+            var from = new SKPoint(a.X + (b.X - a.X) * f, a.Y + (b.Y - a.Y) * f);
+            _nodes.Add((from, f * .5f));
+            foreach (var side in new[] { -1, 1 })
             {
-                var f = i / 6f;
-                var from = new SKPoint(a.X + (b.X - a.X) * f, a.Y + (b.Y - a.Y) * f);
-                _nodes.Add((from, f * .5f));
-                foreach (var side in new[] { -1, 1 })
+                var angle = MathF.Atan2(b.Y - a.Y, b.X - a.X) + side * (.85f + (float)rnd.NextDouble() * .25f);
+                var len = 34 + (float)rnd.NextDouble() * 16;
+                var to = new SKPoint(from.X + MathF.Cos(angle) * len, from.Y + MathF.Sin(angle) * len);
+                _veins.Add((Curve(from, to, side * -.1f), f * .4f, 1.5f));
+                for (var j = 1; j <= 3; j++)
                 {
-                    var angle = MathF.Atan2(b.Y - a.Y, b.X - a.X) + side * (.75f + (float)rnd.NextDouble() * .35f);
-                    var len = 24 + (float)rnd.NextDouble() * 14;
-                    var to = new SKPoint(from.X + MathF.Cos(angle) * len, from.Y + MathF.Sin(angle) * len);
-                    _veins.Add((Curve(from, to, side * .12f), f * .45f, 1.3f));
-                    _nodes.Add((to, f * .45f + .35f));
-                    for (var j = 1; j <= 2; j++)
-                    {
-                        var g = j / 3f;
-                        var mid = new SKPoint(from.X + (to.X - from.X) * g, from.Y + (to.Y - from.Y) * g);
-                        var a2 = angle + (j == 1 ? 1 : -1) * 1f;
-                        _veins.Add((Curve(mid, new SKPoint(mid.X + MathF.Cos(a2) * 13, mid.Y + MathF.Sin(a2) * 13), .1f), f * .45f + .25f, .8f));
-                    }
+                    var mid = new SKPoint(from.X + (to.X - from.X) * j / 4f, from.Y + (to.Y - from.Y) * j / 4f);
+                    var a2 = angle + (j % 2 == 0 ? 1 : -1) * 1f;
+                    _veins.Add((Curve(mid, new SKPoint(mid.X + MathF.Cos(a2) * 11, mid.Y + MathF.Sin(a2) * 11), .1f), f * .4f + .2f, .8f));
+                    if (j == 2) _nodes.Add((mid, f * .4f + .25f));
                 }
             }
         }
@@ -179,13 +158,9 @@ public sealed class StartupAnimation : IDisposable
 
     private void DrawLeaf(SKCanvas c, float t)
     {
-        using (var paper = new SKPaint { Color = new SKColor(0x0C, 0x46, 0x7C) }) c.DrawRect(-Gap, 0, Pitch + Gap, Height, paper);
-        DrawGrain(c, 0, Ivory);
-        using var ground = Ground(0);
-        using (var p = new SKPaint { Color = new SKColor(0x10, 0x5E, 0x9E), IsAntialias = true }) c.DrawPath(ground, p);
-        c.Save();
-        c.ClipPath(ground, antialias: true);
-        var grow = Math.Clamp((t - 620) / 760, 0, 1);
+        c.Clear(new SKColor(0x0F, 0x58, 0x96));
+        DrawGrain(c, Ivory);
+        var grow = Math.Clamp((t - 100) / 1500, 0, 1);
         foreach (var (path, start, width) in _veins)
         {
             var part = Ease((grow - start) / .4f);
@@ -193,118 +168,168 @@ public sealed class StartupAnimation : IDisposable
             using var measure = new SKPathMeasure(path);
             using var shown = new SKPath();
             measure.GetSegment(0, measure.Length * part, shown, true);
-            using var line = Stroke(Ivory.WithAlpha((byte)(width > 1 ? 245 : 170)), width);
+            using var line = Stroke(Ivory.WithAlpha((byte)(width > 1 ? 245 : 160)), width);
             c.DrawPath(shown, line);
         }
         foreach (var (at, start) in _nodes)
         {
             // Chaque nœud s'éclaire au passage de la croissance.
-            var pulse = Pulse((grow - start - .1f) / .5f);
+            var pulse = Pulse((grow - start - .1f) / .45f);
             if (pulse <= 0) continue;
             using var dot = new SKPaint { Color = Ivory.WithAlpha((byte)(255 * pulse)), IsAntialias = true };
-            c.DrawCircle(at, 1.2f + 1.8f * pulse, dot);
+            c.DrawCircle(at, 1.2f + 2.2f * pulse, dot);
         }
-        c.Restore();
     }
 
-    // ───── Droite : écailles vert et or, balayées par un reflet ─────
+    // ───── Papier jaune : une courbe de mesure tracée à l'encre ─────
 
-    private void DrawScales(SKCanvas c, float t)
+    private void DrawPaper(SKCanvas c, float t)
     {
-        var x0 = 2 * Pitch - Gap / 2f;
-        using (var dark = new SKPaint { Color = new SKColor(0x0B, 0x1C, 0x0E) }) c.DrawRect(x0, 0, Pitch, Height, dark);
-        DrawGrain(c, 2, new SKColor(0x9C, 0xC2, 0x8A));
-        using var ground = Ground(2);
-        using (var p = new SKPaint { Color = new SKColor(0x10, 0x2A, 0x12), IsAntialias = true }) c.DrawPath(ground, p);
-        c.Save();
-        c.ClipPath(ground, antialias: true);
-        var sweep = -20 + 170 * Math.Clamp((t - 700) / 800, 0, 1);
-        using var scale = new SKPaint { IsAntialias = true };
-        for (var ring = 0; ring < 16; ring++)
+        c.Clear(new SKColor(0xEC, 0xBF, 0x33));
+        DrawGrain(c, new SKColor(0x6B, 0x4A, 0x08));
+        var ink = new SKColor(0x1C, 0x18, 0x10);
+        using (var fine = Stroke(ink.WithAlpha(190), 1f))
         {
-            var r = Radius - 5 - ring * 8.5f;
-            for (var i = -2; i < 14; i++)
-            {
-                // Rangées concentriques à l'horizon, en quinconce.
-                var x = x0 + (i + (ring % 2) * .5f) * 9f;
-                var dx = x - Mid;
-                var y = Peak + Radius - MathF.Sqrt(r * r - dx * dx);
-                var along = x - x0 + ring * 4f;
-                var light = MathF.Exp(-MathF.Pow((along - sweep) / 26f, 2));
-                var vary = .5f + .5f * MathF.Sin(ring * 1.7f + i * 2.3f);
-                scale.Color = Mix(Mix(new SKColor(0x1F, 0x5A, 0x24), new SKColor(0x8E, 0x8A, 0x1E), vary), new SKColor(0xFF, 0xE0, 0x7A), light);
-                c.DrawOval(x, y, 3.7f, 3.1f, scale);
-            }
+            var axis = Ease((t - 150) / 400);
+            c.DrawLine(10, 68, 10, 68 - 58 * axis, fine);
+            c.DrawLine(10, 68, 10 + 63 * axis, 68, fine);
+            for (var i = 1; i <= 9; i++)
+                if (axis > i / 9.5f) c.DrawLine(10 + i * 6.6f, 68, 10 + i * 6.6f, i % 3 == 0 ? 73 : 71, fine);
         }
-        c.Restore();
+        var drawn = Ease((t - 350) / 1150);
+        if (drawn <= 0) return;
+        using var measure = new SKPathMeasure(_plot);
+        using var shown = new SKPath();
+        measure.GetSegment(0, measure.Length * drawn, shown, true);
+        using (var pen = Stroke(ink, 2.4f)) c.DrawPath(shown, pen);
+        measure.GetPosition(measure.Length * drawn, out var tip);
+        using var dot = new SKPaint { Color = new SKColor(0xC8, 0x3E, 0x1C), IsAntialias = true };
+        c.DrawCircle(tip, 3.4f, dot);
     }
 
-    private void DrawGrain(SKCanvas c, int column, SKColor color)
+    // ───── Écailles vert et or, balayées par un reflet ─────
+
+    private static void DrawScales(SKCanvas c, float t)
+    {
+        c.Clear(new SKColor(0x0D, 0x24, 0x10));
+        var sweep = -30 + 200 * Math.Clamp((t - 150) / 1500, 0, 1);
+        using var scale = new SKPaint { IsAntialias = true };
+        for (var row = 0; row < 11; row++)
+            for (var i = -1; i < 10; i++)
+            {
+                var x = (i + (row % 2) * .5f) * 9.4f;
+                var y = row * 8f + 3f * MathF.Sin(x / 26f);
+                var light = MathF.Exp(-MathF.Pow((x + y * .7f - sweep) / 24f, 2));
+                var vary = .5f + .5f * MathF.Sin(row * 1.7f + i * 2.3f);
+                scale.Color = Mix(Mix(new SKColor(0x1F, 0x5E, 0x26), new SKColor(0x92, 0x8C, 0x1E), vary), new SKColor(0xFF, 0xE2, 0x80), light);
+                c.DrawOval(x, y, 4f, 3.3f, scale);
+            }
+    }
+
+    // ───── Lamelles orangées qui ondulent ─────
+
+    private static void DrawGills(SKCanvas c, float t)
+    {
+        c.Clear(new SKColor(0x3E, 0x0F, 0x06));
+        var time = t / 420f;
+        for (var i = -5; i <= 5; i++)
+        {
+            // Éventail vu de près : les lamelles s'écartent vers le haut.
+            float X(float y, float shift) => 40 + (i + shift) * (4.2f + (Key - y) * .1f) + 2.6f * MathF.Sin(y / 13f + i * .9f + time);
+            using var blade = new SKPath();
+            for (var y = -2f; y <= Key + 2; y += 4) { if (y < 0) blade.MoveTo(X(y, -.36f), y); else blade.LineTo(X(y, -.36f), y); }
+            for (var y = Key + 2f; y >= -2; y -= 4) blade.LineTo(X(y, .36f), y);
+            blade.Close();
+            var lit = .5f + .5f * MathF.Sin(i * .8f - time * 1.3f);
+            using var fill = new SKPaint { Color = Mix(new SKColor(0xA8, 0x3A, 0x16), new SKColor(0xF0, 0x8A, 0x55), lit), IsAntialias = true };
+            c.DrawPath(blade, fill);
+        }
+    }
+
+    // ───── Nuit : des lumières s'allument et se relient ─────
+
+    private void DrawLights(SKCanvas c, float t)
+    {
+        c.Clear(new SKColor(0x0B, 0x10, 0x1E));
+        foreach (var (a, b, start) in _links)
+        {
+            var part = Ease((t - 350 - start * 800) / 350);
+            if (part <= 0) continue;
+            using var line = Stroke(new SKColor(0x7F, 0xA6, 0xD8, 120), 1f);
+            c.DrawLine(a.X, a.Y, a.X + (b.X - a.X) * part, a.Y + (b.Y - a.Y) * part, line);
+        }
+        foreach (var (at, size, start, warm) in _lights)
+        {
+            var on = Ease((t - 120 - start * 800) / 160);
+            if (on <= 0) continue;
+            var breathe = .8f + .2f * MathF.Sin(t / 170f + start * 12);
+            using var halo = new SKPaint { Color = (warm ? Clay : Ivory).WithAlpha((byte)(85 * on * breathe)), IsAntialias = true };
+            c.DrawCircle(at, size * 2.5f, halo);
+            using var dot = new SKPaint { Color = (warm ? new SKColor(0xFF, 0xB0, 0x86) : Ivory).WithAlpha((byte)(255 * on)), IsAntialias = true };
+            c.DrawCircle(at, size, dot);
+        }
+    }
+
+    // ───── Coquille claire dont les mouchetures apparaissent ─────
+
+    private void DrawShell(SKCanvas c, float t)
+    {
+        c.Clear(new SKColor(0xDC, 0xCB, 0xAC));
+        DrawGrain(c, new SKColor(0x5A, 0x44, 0x2C));
+        foreach (var (at, rx, ry, angle, start, shade) in _speckles)
+        {
+            var on = Ease((t - 150 - start * 1100) / 220);
+            if (on <= 0) continue;
+            using var p = new SKPaint
+            {
+                IsAntialias = true,
+                Color = shade switch { 0 => new SKColor(0x3B, 0x2C, 0x20), 1 => new SKColor(0x7A, 0x5B, 0x3C), _ => new SKColor(0x5F, 0x74, 0x7C) },
+            };
+            c.Save();
+            c.Translate(at);
+            c.RotateDegrees(angle);
+            c.DrawOval(0, 0, rx * on, ry * on, p);
+            c.Restore();
+        }
+    }
+
+    private void DrawGrain(SKCanvas c, SKColor color)
     {
         using var p = new SKPaint();
         foreach (var (at, alpha) in _grain)
         {
-            if ((int)((at.X + Gap / 2f) / Pitch) != column) continue;
             p.Color = color.WithAlpha(alpha);
             c.DrawRect(at.X, at.Y, 1.2f, 1.2f, p);
         }
     }
 
-    // ───── Étoile qui se lève ─────
+    // ───── Signal de monitoring ─────
 
-    private static void DrawStar(SKCanvas c, float t)
+    private static void DrawSignal(SKCanvas c, float left, float t)
     {
-        var rise = Ease((t - 820) / 560);
-        if (rise <= 0) return;
-        c.Save();
-        using (var ground = Ground(1)) c.ClipPath(ground, SKClipOperation.Difference, true);
-        var y = Peak + 16 - 40 * rise;
-        var r = 9 + 10 * rise;
-        using (var glow = new SKPaint { IsAntialias = true })
+        if (t <= 0) return;
+        var head = -8 + (RowWidth + 16) * Math.Min(1, t / SweepMs) - left;
+        // La trace s'efface derrière la tête, pour laisser la place à la matière.
+        const float tail = 120;
+        for (var x = Math.Max(0, head - tail); x < Math.Min(head, Key); x += 2)
         {
-            glow.Shader = SKShader.CreateRadialGradient(new SKPoint(Mid, y), r * 2.1f,
-                [new SKColor(0xFF, 0xE3, 0xC8, (byte)(170 * rise)), new SKColor(0xFF, 0xE3, 0xC8, 0)], SKShaderTileMode.Clamp);
-            c.DrawCircle(Mid, y, r * 2.1f, glow);
+            var strength = 1 - (head - x) / tail;
+            if (t > SweepMs) strength -= (t - SweepMs) / 300;
+            if (strength <= 0) continue;
+            float x2 = Math.Min(x + 2, head), y = Key / 2f + Beat(x), y2 = Key / 2f + Beat(x2);
+            using var line = Stroke(Mix(Clay, Ivory, strength * strength).WithAlpha((byte)(255 * strength)), 2.8f);
+            c.DrawLine(x, y, x2, y2, line);
         }
-        using var ray = Stroke(new SKColor(0xFF, 0xF1, 0xE6), 3.6f);
-        // Rayons inégaux, comme tracés à la main.
-        ReadOnlySpan<float> lengths = [1f, .84f, .97f, .78f, 1f, .88f, .8f, 1f, .82f, .95f, .86f];
-        for (var i = 0; i < lengths.Length; i++)
-        {
-            var a = (i * 360f / lengths.Length - 90f - 50f * (1 - rise) + 4f * MathF.Sin(i * 2.4f)) * MathF.PI / 180f;
-            var len = r * 1.05f * lengths[i];
-            c.DrawLine(Mid + MathF.Cos(a) * r * .16f, y + MathF.Sin(a) * r * .16f, Mid + MathF.Cos(a) * len, y + MathF.Sin(a) * len, ray);
-        }
-        c.Restore();
+        if (head is < -4 or > Key + 4) return;
+        using var dot = new SKPaint { Color = Ivory, IsAntialias = true };
+        c.DrawCircle(head, Key / 2f + Beat(head), 3.8f, dot);
     }
 
-    // ───── Signal de monitoring qui s'apaise en horizon ─────
-
-    private static void DrawSignal(SKCanvas c, float t)
-    {
-        var head = -8 + (Width + 16) * Math.Clamp(t / 470, 0, 1);
-        var beat = 1 - Ease((t - 400) / 260);
-        using var path = new SKPath();
-        for (var x = 0f; x <= Math.Min(head, Width); x += 1.5f)
-        {
-            var y = Horizon(x) + beat * Beat(x);
-            if (x == 0) path.MoveTo(x, y); else path.LineTo(x, y);
-        }
-        var calm = 1 - beat;
-        using (var glow = Stroke(Clay.WithAlpha((byte)(90 * beat + 30)), 7f)) c.DrawPath(path, glow);
-        using (var line = Stroke(Mix(Clay, Ivory, calm), 2.6f - 1.2f * calm)) c.DrawPath(path, line);
-        if (head < Width)
-        {
-            using var dot = new SKPaint { Color = Ivory, IsAntialias = true };
-            c.DrawCircle(Math.Max(0, head), Horizon(Math.Clamp(head, 0, Width)) + beat * Beat(head), 3.6f, dot);
-        }
-    }
-
-    /// <summary>Un battement au centre de chaque touche.</summary>
+    /// <summary>Un battement au centre de la touche.</summary>
     private static float Beat(float x)
     {
-        var d = (x - Key / 2f + 1.5f * Pitch) % Pitch - Pitch / 2f; // distance au centre de la touche la plus proche
-        return -30 * MathF.Exp(-d * d / 14) + 12 * MathF.Exp(-(d - 8) * (d - 8) / 12) + 6 * MathF.Exp(-(d + 8) * (d + 8) / 14);
+        var d = x - Key / 2f;
+        return -28 * MathF.Exp(-d * d / 14) + 13 * MathF.Exp(-(d - 8) * (d - 8) / 12) + 6 * MathF.Exp(-(d + 8) * (d + 8) / 14);
     }
 
     private static SKPaint Stroke(SKColor color, float width) => new()
@@ -327,5 +352,6 @@ public sealed class StartupAnimation : IDisposable
     public void Dispose()
     {
         foreach (var (path, _, _) in _veins) path.Dispose();
+        _plot.Dispose();
     }
 }

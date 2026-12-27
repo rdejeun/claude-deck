@@ -53,7 +53,7 @@ public sealed class DisplayConfig
     /// <summary>GIF animé personnel, utilisé quand <see cref="WorkingAnimation"/> vaut <c>gif</c>.</summary>
     public string? WorkingAnimationPath { get; set; }
 
-    /// <summary>Joue l'animation de démarrage (moins de 2 s) à la première connexion du Stream Deck.</summary>
+    /// <summary>Joue l'animation de démarrage (3 s) à la première connexion du Stream Deck.</summary>
     public bool StartupAnimation { get; set; } = true;
 
     /// <summary>

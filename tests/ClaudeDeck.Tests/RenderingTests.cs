@@ -267,7 +267,7 @@ public class AnimationTests
     [Fact]
     public void Startup_animation_is_short_involves_every_key_and_ends_on_the_live_display()
     {
-        Assert.True(StartupAnimation.DurationMs <= 2000);
+        Assert.Equal(3000, StartupAnimation.DurationMs);
         using var intro = new StartupAnimation();
         var live = Enumerable.Range(0, 6).Select(k => KeyImage.Solid(80, (byte)(k * 20), 90, 30)).ToArray();
         var seen = Enumerable.Range(0, 6).Select(_ => new HashSet<ulong>()).ToArray();

@@ -102,9 +102,9 @@ affiche la status line préexistante de l'utilisateur (exécutée via Git Bash, 
 | appui sur la touche | Terminé/Erreur → Au repos |
 | maintenance (10 s) | Terminé/Erreur → Au repos après 30 min ; suppression si processus mort ou 12 h sans événement |
 
-**Animation de démarrage** (`StartupAnimation`, 1,9 s, réglage `display.startupAnimation`) : une image de 288 × 184 px (bords
-de 24 px compris) découpée en six touches, fonction du seul temps écoulé, rendue à 20 images/s. Jouée une fois par lancement,
-à la première connexion du Stream Deck ; fondu vers l'affichage normal à partir de 1,48 s.
+**Animation de démarrage** (`StartupAnimation`, 3 s, réglage `display.startupAnimation`) : une matière par touche, ouverte par
+un signal qui parcourt chaque rangée ; fonction du seul temps écoulé, rendue à 20 images/s. Jouée une fois par lancement, à la
+première connexion du Stream Deck ; fondu vers l'affichage normal à partir de 2,42 s.
 
 **Contexte consommé** : % écrit à droite de la ligne du bas, dès qu'il est connu, sauf attente et limite atteinte ;
 demi-espace avant « % », chiffres à largeur fixe. Orange à 90 %, rouge à 95 %, sinon couleur du texte. Au repos, la partie
