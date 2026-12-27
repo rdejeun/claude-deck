@@ -54,7 +54,15 @@ public sealed class KeyRenderer : IDisposable
                 using var p = Fill(stripe);
                 canvas.DrawRect(0, 78, 80, 2, p);
             }
-            if (v.Badge is { } badge) DrawBadge(canvas, badge, v.BadgeColor);
+            if (v.Level is { } level)
+            {
+                using (var ground = Fill(v.Background)) canvas.DrawRect(76, 0, 4, 80, ground); // coupe le bandeau du bas
+                using (var track = new SKPaint { Color = new SKColor(255, 255, 255, 38) }) canvas.DrawRect(77, 0, 3, 80, track);
+                var h = 80f * (float)Math.Clamp(level, 0, 1);
+                using var p = Fill(v.LevelColor);
+                canvas.DrawRect(77, 80 - h, 3, h, p);
+            }
+            if (v.Badge is { } badge) DrawBadge(canvas, badge, v.BadgeColor, v.Level is null ? 78f : 75f);
         }
 
         // Le fond est opaque : prémultiplié == non prémultiplié.
@@ -66,7 +74,9 @@ public sealed class KeyRenderer : IDisposable
 
     private void DrawIconLayout(SKCanvas c, KeyView v)
     {
-        var titleRight = v.Badge is null ? 76f : 56f;
+        // Marge latérale des textes, élargie quand le niveau de contexte occupe le bord droit.
+        var edge = v.Level is null ? 3f : 5f;
+        var titleRight = (v.Badge is null ? 76f : 56f) - (v.Level is null ? 0f : v.Badge is null ? 1f : 3f);
         if (v.Title is { } t)
         {
             // Centré s'il tient à taille normale, sinon aligné à gauche (réduit jusqu'à 10,5 px puis tronqué).
@@ -84,7 +94,7 @@ public sealed class KeyRenderer : IDisposable
         if (v.IconSprite is { } sprite)
         {
             DrawSprite(c, sprite, 40f, iconY, 28f);
-            if (v.Main is { } m) DrawText(c, m, mainFace, mainSize, 9f, 3f, 77f, mainBaseline, v.Foreground, SKTextAlign.Center);
+            if (v.Main is { } m) DrawText(c, m, mainFace, mainSize, 9f, edge, 80f - edge, mainBaseline, v.Foreground, SKTextAlign.Center);
         }
         else if (v.Icon != KeyIcon.None && v.Main is null)
         {
@@ -95,7 +105,7 @@ public sealed class KeyRenderer : IDisposable
         else if (v.Icon != KeyIcon.None)
         {
             DrawIcon(c, v.Icon, 40f, iconY, 10.5f, v.Accent, v.SpinnerPhase);
-            if (v.Main is { } m) DrawText(c, m, mainFace, mainSize, 9f, 3f, 77f, mainBaseline, v.Foreground, SKTextAlign.Center);
+            if (v.Main is { } m) DrawText(c, m, mainFace, mainSize, 9f, edge, 80f - edge, mainBaseline, v.Foreground, SKTextAlign.Center);
         }
         else if (v.Main is { } m)
         {
@@ -107,7 +117,7 @@ public sealed class KeyRenderer : IDisposable
         if (v.Sub is { } sub)
         {
             if (v.SubMono) DrawTabular(c, sub, _semi, 11f, 40f, 77f, v.Muted); // 1 px plus bas que les autres lignes du bas
-            else DrawText(c, sub, _semi, 11f, 8f, 3f, 77f, 76f, v.Muted, SKTextAlign.Center);
+            else DrawText(c, sub, _semi, 11f, 8f, edge, 80f - edge, 76f, v.Muted, SKTextAlign.Center);
         }
     }
 
@@ -163,11 +173,11 @@ public sealed class KeyRenderer : IDisposable
         DrawText(c, "HAUT ↑", _semi, 10f, 8f, 3f, 77f, 72f, v.Muted, SKTextAlign.Center);
     }
 
-    private void DrawBadge(SKCanvas c, string text, Rgb color)
+    private void DrawBadge(SKCanvas c, string text, Rgb color, float right)
     {
         using var font = new SKFont(_bold, 10.5f);
         var w = font.MeasureText(text) + 8;
-        var rect = new SKRect(78 - w, 3, 78, 17);
+        var rect = new SKRect(right - w, 3, right, 17);
         using (var bg = Fill(color)) c.DrawRoundRect(rect, 7, 7, bg);
         using var fg = Fill(Rgb.Hex(0xFFFFFF));
         c.DrawText(text, rect.MidX, 14f, SKTextAlign.Center, font, fg);

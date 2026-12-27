@@ -149,6 +149,16 @@ public sealed class KeyViewBuilder
                     Sub = s.ContextUsedPercent is { } ctx ? $"contexte {(s.ContextEstimated ? "≈ " : "")}{ctx:0} %" : null,
                 },
             };
+            if (s.ContextUsedPercent is { } used)
+            {
+                view = view with
+                {
+                    // Arrondi au pixel : l'image n'est pas renvoyée au Stream Deck sans changement visible.
+                    Level = Math.Round(Math.Clamp(used / 100, 0, 1) * 80) / 80,
+                    // Mêmes seuils que les jauges ; sur le fond bleu d'une attente, le bleu serait invisible.
+                    LevelColor = used < 90 && s.State == SessionState.Waiting ? view.Foreground : GaugeColor(used),
+                };
+            }
         }
 
         if (hiddenCount > 0)
@@ -162,6 +172,9 @@ public sealed class KeyViewBuilder
         }
         return view;
     }
+
+    /// <summary>Bleu jusqu'à 90 %, orange jusqu'à 95 %, rouge au-delà.</summary>
+    private static Rgb GaugeColor(double percent) => percent >= 95 ? C.Red : percent >= 90 ? C.Orange : C.Blue;
 
     /// <summary>Nom d'outil court et lisible.</summary>
     public static string ToolLabel(string tool)
@@ -280,7 +293,7 @@ public sealed class KeyViewBuilder
         var stale = now - w.ObservedAt > StaleAfter;
         var pct = w.UsedPercent;
         // Bleu jusqu'à 90 %, orange jusqu'à 95 %, rouge au-delà.
-        var color = stale ? C.StaleBar : pct >= 95 ? C.Red : pct >= 90 ? C.Orange : C.Blue;
+        var color = stale ? C.StaleBar : GaugeColor(pct);
         return baseView with
         {
             Main = $"{(stale ? "~" : "")}{pct:0} %",
@@ -332,7 +345,7 @@ public sealed class KeyViewBuilder
             return view with
             {
                 Bar = Math.Clamp(pct / 100.0, 0, 1),
-                BarColor = stale ? C.StaleBar : pct >= 95 ? C.Red : pct >= 90 ? C.Orange : C.Blue,
+                BarColor = stale ? C.StaleBar : GaugeColor(pct),
             };
         }
 

@@ -378,6 +378,43 @@ public class ReviewTileTests
         Assert.Equal("npm run dev", _b.Session(s, Now, 0).Main);
     }
 
+    [Theory]
+    [InlineData(SessionState.Working)]
+    [InlineData(SessionState.BackgroundTask)]
+    [InlineData(SessionState.Waiting)]
+    [InlineData(SessionState.Done)]
+    [InlineData(SessionState.Idle)]
+    [InlineData(SessionState.Compacting)]
+    [InlineData(SessionState.Error)]
+    public void Context_level_is_drawn_in_every_state(SessionState state)
+    {
+        var s = After("PreToolUse", new { tool_name = "Read" }) with { State = state, ContextUsedPercent = 50 };
+        Assert.Null(_b.Session(s with { ContextUsedPercent = null }, Now, 0).Level);
+        var v = _b.Session(s, Now, 0, hiddenCount: 2, hiddenWaiting: 1);
+        Assert.Equal(0.5, v.Level);
+
+        using var r = new KeyRenderer(80);
+        var img = r.Render(v).Rgba;
+        Rgb At(int x, int y) => new(img[(y * 80 + x) * 4], img[(y * 80 + x) * 4 + 1], img[(y * 80 + x) * 4 + 2]);
+        Assert.Equal(v.LevelColor, At(78, 79));
+        Assert.Equal(v.LevelColor, At(78, 40));
+        Assert.NotEqual(v.LevelColor, At(78, 39));
+        Assert.NotEqual(v.LevelColor, v.Background);
+    }
+
+    [Theory]
+    [InlineData(89.9)]
+    [InlineData(90)]
+    [InlineData(95)]
+    [InlineData(130)]
+    public void Context_level_uses_the_gauge_thresholds(double percent)
+    {
+        var v = _b.Session(After("PreToolUse", null) with { ContextUsedPercent = percent }, Now, 0);
+        var gauge = _b.SessionWindow(new RateWindow(percent, Now.AddHours(1), Now, "oauth"), null, Now);
+        Assert.Equal(gauge.BarColor, v.LevelColor);
+        Assert.InRange(v.Level!.Value, 0, 1);
+    }
+
     [Fact]
     public void Gauges_mark_the_elapsed_part_of_the_window()
     {

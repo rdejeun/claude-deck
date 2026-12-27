@@ -33,6 +33,10 @@ conversations partagent le même dossier, c'est leur **titre** (lu avec `claude 
 | Limite atteinte | ambre, cadran, heure de retour si une limite du forfait est épuisée | `StopFailure` (`rate_limit`) |
 | Erreur | rouge, croix, cause en un mot (« Serveur », « Connexion », « Paiement »…) | `StopFailure` |
 
+**Niveau de contexte** (bord droit de chaque session) : la partie colorée est le contexte consommé, la partie pâle ce
+qui reste avant la compaction automatique. Bleu, orange à 90 %, rouge à 95 % ; blanc sur le fond bleu d'une attente.
+Absent tant que le contexte n'est pas connu (avant la première réponse).
+
 **Appui sur une session** : met au premier plan la fenêtre qui l'héberge (VS Code — la bonne fenêtre si plusieurs —
 ou Windows Terminal) et acquitte l'état « terminé ».
 

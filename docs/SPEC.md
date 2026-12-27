@@ -102,6 +102,9 @@ affiche la status line préexistante de l'utilisateur (exécutée via Git Bash, 
 | appui sur la touche | Terminé/Erreur → Au repos |
 | maintenance (10 s) | Terminé/Erreur → Au repos après 30 min ; suppression si processus mort ou 12 h sans événement |
 
+**Niveau de contexte** : barre verticale de 3 px sur le bord droit de la tuile, dans tous les états, dès que le % est
+connu ; mêmes seuils de couleur que les jauges.
+
 **Répartition sur 3 touches** : tri par priorité (attente 0, erreur 1, travaille/compaction 2, terminé 3, repos 4)
 puis activité récente ; affectations collantes (une session affichée ne cède sa touche qu'à une priorité supérieure) ; « +N » (bleu si une session masquée attend) sur la 3ᵉ touche.
 

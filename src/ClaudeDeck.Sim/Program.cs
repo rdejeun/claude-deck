@@ -117,13 +117,13 @@ static class Gallery
         ClaudeDeck.Core.Model.SessionSnapshot S(ClaudeDeck.Core.Model.SessionState st, string? tool = null,
             ClaudeDeck.Core.Model.WaitReason wr = ClaudeDeck.Core.Model.WaitReason.None, int agents = 0, double? ctx = null) =>
             new("id", "api-gateway", @"C:\dev\api-gateway", null, "Opus 5.5", st, now.AddSeconds(-95), wr, tool, tool,
-                now.AddSeconds(-252), null, agents, ctx, null, now, null);
+                now.AddSeconds(-252), null, agents, ctx ?? 58, null, now, null);
         var views = new (string Name, ClaudeDeck.Core.Rendering.KeyView View)[]
         {
             ("01-idle", b.Session(S(ClaudeDeck.Core.Model.SessionState.Idle, ctx: 34), now, 0)),
             ("02-working-thinking", b.Session(S(ClaudeDeck.Core.Model.SessionState.Working), now, 250)),
-            ("03-working-bash", b.Session(S(ClaudeDeck.Core.Model.SessionState.Working, "Bash"), now, 500)),
-            ("04-working-agents", b.Session(S(ClaudeDeck.Core.Model.SessionState.Working, agents: 2), now, 750)),
+            ("03-working-bash", b.Session(S(ClaudeDeck.Core.Model.SessionState.Working, "Bash", ctx: 92), now, 500)),
+            ("04-working-agents", b.Session(S(ClaudeDeck.Core.Model.SessionState.Working, agents: 2, ctx: 97), now, 750)),
             ("05-waiting-permission-on", b.Session(S(ClaudeDeck.Core.Model.SessionState.Waiting, "Bash", ClaudeDeck.Core.Model.WaitReason.Permission), now, 0)),
             ("06-waiting-permission-off", b.Session(S(ClaudeDeck.Core.Model.SessionState.Waiting, "Bash", ClaudeDeck.Core.Model.WaitReason.Permission), now, 500)),
             ("07-waiting-question", b.Session(S(ClaudeDeck.Core.Model.SessionState.Waiting, "AskUserQuestion", ClaudeDeck.Core.Model.WaitReason.Question) with { QuestionTitle = "Framework" }, now, 0)),
