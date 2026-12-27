@@ -116,8 +116,8 @@ public sealed class KeyRenderer : IDisposable
         // Ligne du bas (chrono) au plus près du bord inférieur.
         if (v.Sub is { } sub)
         {
-            if (v.SubMono) DrawTabular(c, sub, _semi, 11f, 40f, 77f, v.Muted); // 1 px plus bas que les autres lignes du bas
-            else DrawText(c, sub, _semi, 11f, 8f, edge, 80f - edge, 76f, v.Muted, SKTextAlign.Center);
+            if (v.SubMono) DrawTabular(c, sub, _regular, 11f, 40f, 77f, v.Muted); // 1 px plus bas que les autres lignes du bas
+            else DrawText(c, sub, _regular, 11f, 8f, edge, 80f - edge, 76f, v.Muted, SKTextAlign.Center);
         }
     }
 
@@ -133,7 +133,7 @@ public sealed class KeyRenderer : IDisposable
         if (v.BarText is { } warning)
         {
             DrawWarning(c, warning, v.BarTextColor);
-            if (v.Sub is { } s) DrawText(c, s, _semi, 11f, 8f, 3f, 77f, 72f, v.Muted, SKTextAlign.Center);
+            if (v.Sub is { } s) DrawText(c, s, _regular, 11f, 8f, 3f, 77f, 72f, v.Muted, SKTextAlign.Center);
             return;
         }
 
@@ -153,7 +153,7 @@ public sealed class KeyRenderer : IDisposable
             c.DrawRect(x - 1, rect.Top - 2, 2, rect.Height + 4, p);
         }
 
-        if (v.Sub is { } sub) DrawText(c, sub, _semi, 11f, 8f, 3f, 77f, 72f, v.Muted, SKTextAlign.Center);
+        if (v.Sub is { } sub) DrawText(c, sub, _regular, 11f, 8f, 3f, 77f, 72f, v.Muted, SKTextAlign.Center);
     }
 
     private void DrawTestPattern(SKCanvas c, KeyView v, int index)
