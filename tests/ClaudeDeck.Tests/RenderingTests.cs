@@ -439,12 +439,18 @@ public class StyleTests
         {
             var v = b.Session(S(SessionState.Working) with { ActiveSubagents = count }, Now, 0);
             Assert.Equal($"×{count}", v.IconSuffix);
-            // Dessiné à droite des points, sans rien changer d'autre sur la touche.
             byte[] before = r.Render(alone).Rgba, after = r.Render(v).Rgba;
-            var changed = Enumerable.Range(0, 80 * 80).Where(i => before[i * 4] != after[i * 4]).ToList();
-            Assert.NotEmpty(changed);
-            Assert.All(changed, i => Assert.InRange(i % 80, 59, 78));
-            Assert.All(changed, i => Assert.InRange(i / 80, 24, 46));
+            byte[] Pixel(byte[] img, int x, int y) => img[((y * 80 + x) * 4)..((y * 80 + x) * 4 + 3)];
+            for (var y = 0; y < 80; y++)
+                for (var x = 0; x < 80; x++)
+                {
+                    // Seule la bande de l'animation change : points décalés de 2 px à gauche, indice à leur droite.
+                    if (y is < 24 or > 46) Assert.Equal(Pixel(before, x, y), Pixel(after, x, y));
+                    else if (x < 58) Assert.Equal(Pixel(before, x + 2, y), Pixel(after, x, y));
+                }
+            // Indice à 50 % d'opacité : à mi-chemin entre le fond et le texte, jamais plus clair.
+            var brightest = Enumerable.Range(24, 23).Max(y => Enumerable.Range(60, 20).Max(x => Pixel(after, x, y)[2]));
+            Assert.InRange(brightest, 90, (v.Foreground.B + v.Background.B) / 2 + 2);
         }
         Assert.Null(b.Session(S(SessionState.Done) with { ActiveSubagents = 2 }, Now, 0).IconSuffix);
     }

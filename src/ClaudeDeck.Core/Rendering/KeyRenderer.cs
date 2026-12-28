@@ -82,9 +82,11 @@ public sealed class KeyRenderer : IDisposable
         // Nom du modèle rapproché du chrono, et animation/icône descendue d'autant : plus d'air autour.
         var mainBaseline = v.MainRegular ? 63f : 59f;
         var iconY = v.MainRegular ? 35f : 33f;
+        // Un indice à droite : l'icône lui laisse 2 px.
+        var iconX = v.IconSuffix is null ? 40f : 38f;
         if (v.IconSprite is { } sprite)
         {
-            DrawSprite(c, sprite, 40f, iconY, 28f);
+            DrawSprite(c, sprite, iconX, iconY, 28f);
             if (v.Main is { } m) DrawText(c, m, mainFace, mainSize, 9f, edge, 80f - edge, mainBaseline, v.Foreground, SKTextAlign.Center);
         }
         else if (v.Icon != KeyIcon.None && v.Main is null)
@@ -95,7 +97,7 @@ public sealed class KeyRenderer : IDisposable
         }
         else if (v.Icon != KeyIcon.None)
         {
-            DrawIcon(c, v.Icon, 40f, iconY, 10.5f, v.Accent, v.SpinnerPhase);
+            DrawIcon(c, v.Icon, iconX, iconY, 10.5f, v.Accent, v.SpinnerPhase);
             if (v.Main is { } m) DrawText(c, m, mainFace, mainSize, 9f, edge, 80f - edge, mainBaseline, v.Foreground, SKTextAlign.Center);
         }
         else if (v.Main is { } m)
@@ -104,9 +106,9 @@ public sealed class KeyRenderer : IDisposable
             else DrawText(c, m, _bold, 22f, 12f, 3f, 77f, 47f, v.Foreground, SKTextAlign.Center);
         }
 
-        // Indice à droite de l'animation la plus large (trois points, jusqu'à x ≈ 58,5), centré sur sa hauteur.
+        // Indice à droite de l'animation la plus large (trois points, jusqu'à x ≈ 56,5), centré sur sa hauteur, opacité 50 %.
         if (v.IconSuffix is { } suffix)
-            DrawText(c, suffix, _semi, 12f, 8f, 60.5f, 78f, iconY + 4f, v.Foreground, SKTextAlign.Left);
+            DrawText(c, suffix, _semi, 12f, 8f, 60.5f, 78f, iconY + 4f, v.Foreground, SKTextAlign.Left, alpha: 128);
 
         // Ligne du bas (chrono) au plus près du bord inférieur.
         if (v.Percent is { } percent)
@@ -495,7 +497,7 @@ public sealed class KeyRenderer : IDisposable
 
     /// <summary>Dessine un texte sur une ligne, en réduisant la taille jusqu'à <paramref name="minSize"/> puis en tronquant (…).</summary>
     private static void DrawText(SKCanvas c, string text, SKTypeface face, float size, float minSize,
-        float left, float right, float baseline, Rgb color, SKTextAlign align)
+        float left, float right, float baseline, Rgb color, SKTextAlign align, byte alpha = 255)
     {
         var maxWidth = right - left;
         using var font = new SKFont(face, size) { Subpixel = true, Edging = SKFontEdging.Antialias };
@@ -509,6 +511,7 @@ public sealed class KeyRenderer : IDisposable
         }
 
         using var paint = Fill(color);
+        paint.Color = paint.Color.WithAlpha(alpha);
         var x = align switch
         {
             SKTextAlign.Center => (left + right) / 2f,
