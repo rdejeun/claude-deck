@@ -124,6 +124,7 @@ static class Gallery
             ("02-working-thinking", b.Session(S(ClaudeDeck.Core.Model.SessionState.Working), now, 250)),
             ("03-working-bash", b.Session(S(ClaudeDeck.Core.Model.SessionState.Working, "Bash", ctx: 92), now, 500)),
             ("04-working-agents", b.Session(S(ClaudeDeck.Core.Model.SessionState.Working, agents: 2, ctx: 97), now, 750)),
+            ("04b-working-many-agents", b.Session(S(ClaudeDeck.Core.Model.SessionState.Working, agents: 12), now, 0)),
             ("05-waiting-permission-on", b.Session(S(ClaudeDeck.Core.Model.SessionState.Waiting, "Bash", ClaudeDeck.Core.Model.WaitReason.Permission), now, 0)),
             ("06-waiting-permission-off", b.Session(S(ClaudeDeck.Core.Model.SessionState.Waiting, "Bash", ClaudeDeck.Core.Model.WaitReason.Permission), now, 500)),
             ("07-waiting-question", b.Session(S(ClaudeDeck.Core.Model.SessionState.Waiting, "AskUserQuestion", ClaudeDeck.Core.Model.WaitReason.Question) with { QuestionTitle = "Framework" }, now, 0)),

@@ -92,6 +92,7 @@ public sealed class KeyViewBuilder
                     Icon = sprite is not null ? KeyIcon.None : WorkingDots ? KeyIcon.Dots : KeyIcon.Spinner,
                     SpinnerPhase = sprite is null ? phase : 0,
                     IconSprite = sprite,
+                    IconSuffix = s.ActiveSubagents > 0 ? $"×{s.ActiveSubagents}" : null,
                     // Le modèle (graisse normale) pendant tout le travail ; l'activité et le chrono en dessous.
                     Main = s.Model ?? "Claude",
                     MainRegular = true,

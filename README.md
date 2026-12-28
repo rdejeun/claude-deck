@@ -25,7 +25,7 @@ conversations partagent le même dossier, c'est leur **titre** (lu avec `claude 
 | État | Couleur | Déclencheur (hooks Claude Code) |
 |---|---|---|
 | Au repos | gris, invite « > », modèle, heure depuis laquelle l'invite attend une commande | `SessionStart`, `Interrupt` (Échap, bouton d'arrêt), rappel d'inactivité |
-| Travaille | orange très sombre, trois points qui pulsent en vague, comme dans l'extension VS Code (déphasés d'une touche à l'autre), modèle (« Opus 5.5 ») et chrono du tour (`mm:ss` ou `h:mm:ss`, chiffres à largeur fixe) | `UserPromptSubmit`, `PreToolUse`, `PostToolUse` |
+| Travaille | orange très sombre, trois points qui pulsent en vague, comme dans l'extension VS Code (déphasés d'une touche à l'autre), suivis de « ×N » quand N sous-agents sont actifs, modèle (« Opus 5.5 ») et chrono du tour (`mm:ss` ou `h:mm:ss`, chiffres à largeur fixe) | `UserPromptSubmit`, `PreToolUse`, `PostToolUse` |
 | **Autoriser / Question** | **bleu**, clignotant pendant 10 s puis fixe, icône seule (triangle ou « ? ») ; en bas, l'outil concerné ou le titre de la question (`header` d'AskUserQuestion) | `PermissionRequest`, `Notification` (permission, elicitation), `AskUserQuestion` |
 | Tâche de fond | couleurs du travail, roue crantée en lignes, lente, commande en cours (« npm run dev »), chrono qui continue : Claude a fini, une commande lancée en arrière-plan tourne encore | `Stop` avec une tâche `shell` dans `background_tasks` |
 | Terminé | vert, coche seule, « il y a 3 min » | `Stop` |

@@ -104,6 +104,10 @@ public sealed class KeyRenderer : IDisposable
             else DrawText(c, m, _bold, 22f, 12f, 3f, 77f, 47f, v.Foreground, SKTextAlign.Center);
         }
 
+        // Indice à droite de l'animation la plus large (trois points, jusqu'à x ≈ 58,5), centré sur sa hauteur.
+        if (v.IconSuffix is { } suffix)
+            DrawText(c, suffix, _semi, 12f, 8f, 60.5f, 78f, iconY + 4f, v.Foreground, SKTextAlign.Left);
+
         // Ligne du bas (chrono) au plus près du bord inférieur.
         if (v.Percent is { } percent)
         {

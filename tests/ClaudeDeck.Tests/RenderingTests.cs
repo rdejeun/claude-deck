@@ -429,6 +429,27 @@ public class StyleTests
     }
 
     [Fact]
+    public void Working_icon_shows_the_number_of_active_subagents()
+    {
+        var b = new KeyViewBuilder(TimeZoneInfo.Utc) { WorkingDots = true };
+        using var r = new KeyRenderer(80);
+        var alone = b.Session(S(SessionState.Working), Now, 0);
+        Assert.Null(alone.IconSuffix);
+        foreach (var count in new[] { 1, 2, 12 })
+        {
+            var v = b.Session(S(SessionState.Working) with { ActiveSubagents = count }, Now, 0);
+            Assert.Equal($"×{count}", v.IconSuffix);
+            // Dessiné à droite des points, sans rien changer d'autre sur la touche.
+            byte[] before = r.Render(alone).Rgba, after = r.Render(v).Rgba;
+            var changed = Enumerable.Range(0, 80 * 80).Where(i => before[i * 4] != after[i * 4]).ToList();
+            Assert.NotEmpty(changed);
+            Assert.All(changed, i => Assert.InRange(i % 80, 59, 78));
+            Assert.All(changed, i => Assert.InRange(i / 80, 24, 46));
+        }
+        Assert.Null(b.Session(S(SessionState.Done) with { ActiveSubagents = 2 }, Now, 0).IconSuffix);
+    }
+
+    [Fact]
     public void Done_is_icon_only_and_idle_is_grey_prompt()
     {
         var b = new KeyViewBuilder(TimeZoneInfo.Utc);

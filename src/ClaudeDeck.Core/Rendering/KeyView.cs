@@ -58,6 +58,8 @@ public sealed record KeyView
     public string? Sub { get; init; }
 
     public KeyIcon Icon { get; init; }
+    /// <summary>Indice à droite de l'icône (ex. « ×2 » sous-agents actifs) ; l'icône reste centrée.</summary>
+    public string? IconSuffix { get; init; }
     /// <summary>Phase d'animation du spinner, en tours (0..1).</summary>
     public double SpinnerPhase { get; init; }
 
